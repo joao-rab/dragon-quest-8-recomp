@@ -1,0 +1,139 @@
+diff --git a/src/build.rs b/src/build.rs
+index d2df3f9..0a496e5 100644
+--- a/src/build.rs
++++ b/src/build.rs
+@@ -43,6 +43,10 @@ pub struct Options<'a> {
+     /// compile below normal priority and leave a core, for a game being
+     /// played meanwhile.
+     pub background: bool,
++    /// local: words a host writes over the code while the game runs, (address,
++    /// value). the build is then of those alone, the functions that take one of
++    /// them in, for the host to run where the whole library's went stale
++    pub patch: Vec<(u32, u32)>,
+ }
+ 
+ /// the title's code written as C.
+@@ -61,10 +65,36 @@ pub fn generate(
+     overrides: Option<&Path>,
+     mods: Mods,
+     events: &(dyn Fn(Event) + Sync),
++) -> Result<Generated, String> {
++    generate_patched(rom, pick, overrides, mods, &[], events)
++}
++
++/// local: generate, or with a patch only the functions its words are part of,
++/// written over the executable's code first
++pub fn generate_patched(
++    rom: &Path,
++    pick: impl FnOnce(&Title) -> PathBuf,
++    overrides: Option<&Path>,
++    mods: Mods,
++    patch: &[(u32, u32)],
++    events: &(dyn Fn(Event) + Sync),
+ ) -> Result<Generated, String> {
+     let title = Title::load(rom).map_err(|error| format!("could not load {}, {error}", rom.display()))?;
+     let mut programs = crate::programs(&title, mods).map_err(|error| format!("could not read the code, {error}"))?;
+     let dir = pick(&title);
++    if !patch.is_empty() {
++        let pages = title.exheader.text.num_pages as usize * 0x1000;
++        let program = &mut programs[0].1;
++        // the words may be past the code's end, in the padding of its last page
++        program.text.bytes.resize(pages.max(program.text.bytes.len()), 0);
++        for &(address, value) in patch {
++            // the others are data, which the code reads where it runs
++            let Some(at) = address.checked_sub(program.text.base).map(|at| at as usize) else { continue };
++            if let Some(word) = program.text.bytes.get_mut(at..at + 4) {
++                word.copy_from_slice(&value.to_le_bytes());
++            }
++        }
++    }
+     let files = match overrides {
+         Some(path) => overrides::load(path)?,
+         None => Vec::new(),
+@@ -76,6 +106,7 @@ pub fn generate(
+     // executable's
+     let natives: Vec<natives::Native> = natives::find(&programs[0].1.text)
+         .into_iter()
++        .filter(|_| patch.is_empty())
+         .filter(|native| !replaced.iter().any(|item| item.module.is_none() && item.address == native.address))
+         .collect();
+     let native_source = (!natives.is_empty()).then(|| natives::source(&natives));
+@@ -97,6 +128,14 @@ pub fn generate(
+     if functions > 0 {
+         events(Event::Note(format!("{functions} of the places Zakuro interpreted start new functions")));
+     }
++    if !patch.is_empty() {
++        for (index, analysis) in analyses.iter_mut().enumerate() {
++            analysis.functions.retain(|_, function| {
++                index == 0 && function.instructions.iter().any(|&at| patch.iter().any(|&(address, _)| address == at))
++            });
++        }
++        events(Event::Note(format!("{} functions take in the patch", analyses[0].functions.len())));
++    }
+     for item in &replaced {
+         let index = programs.iter().position(|(name, _)| Some(name.as_str()) == item.module.as_deref()).unwrap_or(0);
+         let thumb = item.address & 1 != 0;
+@@ -148,7 +187,7 @@ pub fn build(rom: &Path, options: &Options, events: &(dyn Fn(Event) + Sync)) ->
+     let compiler = compile::check(options.compiler.as_ref())?;
+     let stopped = || options.cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed));
+     let pick = |title: &Title| options.dir.map(Path::to_owned).unwrap_or_else(|| cache_dir(title.program_id()));
+-    let generated = generate(rom, pick, options.overrides, options.mods, events)?;
++    let generated = generate_patched(rom, pick, options.overrides, options.mods, &options.patch, events)?;
+     if stopped() {
+         return Err("stopped".to_owned());
+     }
+diff --git a/src/main.rs b/src/main.rs
+index 69736d4..fb59a6e 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -37,6 +37,8 @@ struct Options {
+     name: Option<String>,
+     /// a Zakuro checkout for port to build against.
+     zakuro: Option<PathBuf>,
++    /// local: a file of "address value" lines in hex, see build::Options::patch.
++    patch: Option<PathBuf>,
+ }
+ 
+ fn main() {
+@@ -53,6 +55,7 @@ fn main() {
+         match arg.as_str() {
+             "--overrides" => options.overrides = Some(value().into()),
+             "--name" => options.name = Some(value()),
++            "--patch" => options.patch = Some(value().into()),
+             "--zakuro" => options.zakuro = Some(value().into()),
+             other if other.starts_with("--") => {
+                 eprintln!("unknown option {other}\n{USAGE}");
+@@ -129,10 +132,32 @@ fn hints(path: &str, file: Option<&Path>) {
+     }
+ }
+ 
++/// local: the words of a patch file.
++fn read_patch(path: &Path) -> Vec<(u32, u32)> {
++    let text = std::fs::read_to_string(path).unwrap_or_else(|error| {
++        eprintln!("could not read {}, {error}", path.display());
++        exit(1);
++    });
++    let words: Vec<(u32, u32)> = text
++        .lines()
++        .filter(|line| !line.starts_with('#'))
++        .filter_map(|line| {
++            let (address, value) = line.trim().split_once(' ')?;
++            Some((u32::from_str_radix(address, 16).ok()?, u32::from_str_radix(value, 16).ok()?))
++        })
++        .collect();
++    if words.is_empty() {
++        eprintln!("{} has no words to patch", path.display());
++        exit(1);
++    }
++    words
++}
++
+ /// builds the library in dir, or when there is none in the cache, and then
+ /// installs it where hosts look for it.
+ fn build(path: &str, given: Option<&Path>, options: &Options) {
+-    let build_options = build::Options { dir: given, overrides: options.overrides.as_deref(), ..build::Options::default() };
++    let patch = options.patch.as_deref().map(read_patch).unwrap_or_default();
++    let build_options = build::Options { dir: given, overrides: options.overrides.as_deref(), patch, ..build::Options::default() };
+     if let Err(error) = build::build(Path::new(path), &build_options, &print_event) {
+         eprintln!("{error}");
+         exit(1);

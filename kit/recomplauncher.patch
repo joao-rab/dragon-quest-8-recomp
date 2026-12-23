@@ -1,0 +1,503 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 6727e77..4f1c2ee 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3101,7 +3101,6 @@ dependencies = [
+ [[package]]
+ name = "recomp-abi"
+ version = "0.1.0"
+-source = "git+https://github.com/fearkov/3dsrecomp#730fbac3b104a904d1a3d2faab8b3c903fad7a09"
+ dependencies = [
+  "libloading",
+ ]
+@@ -3109,7 +3108,6 @@ dependencies = [
+ [[package]]
+ name = "recomp3ds"
+ version = "0.1.0"
+-source = "git+https://github.com/fearkov/3dsrecomp#730fbac3b104a904d1a3d2faab8b3c903fad7a09"
+ dependencies = [
+  "libc",
+  "recomp-abi",
+@@ -4732,6 +4730,7 @@ dependencies = [
+ name = "zakuro-game"
+ version = "0.1.0"
+ dependencies = [
++ "recomp3ds",
+  "zakuro",
+ ]
+ 
+diff --git a/Cargo.toml b/Cargo.toml
+index 33dee3e..4935580 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -55,3 +55,8 @@ lto = "thin"
+ codegen-units = 4
+ panic = "unwind"
+ debug = 1
++
++# kit: 3dsrecomp with kit/3dsrecomp-local.patch, cloned beside this tree (same commit as Cargo.lock had)
++[patch."https://github.com/fearkov/3dsrecomp"]
++recomp3ds = { path = "../3dsrecomp" }
++recomp-abi = { path = "../3dsrecomp/abi" }
+diff --git a/crates/game/Cargo.toml b/crates/game/Cargo.toml
+index d1ec68d..ebf48ad 100644
+--- a/crates/game/Cargo.toml
++++ b/crates/game/Cargo.toml
+@@ -10,4 +10,5 @@ name = "LaytonMiracleMask"
+ path = "src/main.rs"
+ 
+ [dependencies]
++recomp3ds = { git = "https://github.com/fearkov/3dsrecomp" }
+ zakuro = { path = "../zakuro" }
+diff --git a/crates/game/src/main.rs b/crates/game/src/main.rs
+index 3e08157..d2a940b 100644
+--- a/crates/game/src/main.rs
++++ b/crates/game/src/main.rs
+@@ -12,8 +12,11 @@
+ //! Arguments given to it are passed on to Zakuro after these (--fullscreen, --interpreter ...).
+ #![windows_subsystem = "windows"]
+ 
++use std::ffi::OsStr;
+ use std::path::{Path, PathBuf};
+ 
++mod prepare;
++
+ // (the game is chosen when building: ZAKURO_GAME_TITLE and ZAKURO_GAME_NAME, the Miracle Mask w/o them)
+ const TITLE: &str = match option_env!("ZAKURO_GAME_TITLE") {
+     Some(title) => title,
+@@ -41,11 +44,17 @@ const FPS_CREDIT: &str = match option_env!("ZAKURO_FPS_CREDIT") {
+ fn first(dir: &Path, ext: &str) -> Option<PathBuf> {
+     let mut found: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.filter_map(|entry| entry.ok().map(|entry| entry.path()))
+         .filter(|path| path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(ext))).collect();
++    // (<library>.patched.<ext> is loaded beside its library, never by itself)
++    found.retain(|path| !path.file_stem().is_some_and(|stem| stem.to_string_lossy().ends_with(".patched")));
+     found.sort();
+     found.into_iter().next()
+ }
+ 
+ fn rom(dir: &Path) -> Option<PathBuf> {
++    let prepared = dir.join("game/game.3ds");
++    if dir.join("prepared-version").is_file() && prepared.is_file() {
++        return Some(prepared);
++    }
+     let mut found: Vec<PathBuf> = std::fs::read_dir(dir.join("game")).ok()?
+         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+         .filter(|path| path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["cci", "3ds", "cxi", "cia"].contains(&e.to_ascii_lowercase().as_str())))
+@@ -56,19 +65,59 @@ fn rom(dir: &Path) -> Option<PathBuf> {
+ 
+ fn main() {
+     let exe = std::env::current_exe().expect("where the program is");
+-    let dir = exe.parent().expect("its folder").to_path_buf();
+-    for sub in ["game", "recompiled", "saves", "textures", "cheats", "states", "logs", "data"] {
+-        let _ = std::fs::create_dir_all(dir.join(sub));
++    let bin = exe.parent().expect("its folder");
++    let launcher_data = std::env::var_os("RECOMPLAUNCHER_DATA").filter(|path| !path.is_empty());
++    let cache = if launcher_data.is_some() { "cache" } else { "data/cache" };
++    let dir = launcher_data.map(PathBuf::from).unwrap_or_else(|| bin.to_path_buf());
++    let mut cli = std::env::args_os().skip(1).peekable();
++    #[cfg(windows)]
++    if let Some(mode) = cli.peek().and_then(|arg| arg.to_str()).and_then(|arg| match arg {
++        "--compiler-child" => Some(true),
++        "--compiler-run" => Some(false),
++        _ => None,
++    }) {
++        prepare::compiler_child(cli.skip(1), mode);
++    }
++    let mut preparing = false;
++    let mut copy = None;
++    let mut extra = Vec::new();
++    while let Some(arg) = cli.next() {
++        match arg.to_str() {
++            Some("--prepare") => preparing = true,
++            Some("--game") => {
++                let Some(path) = cli.next() else {
++                    eprintln!("--game needs a path to your decrypted copy");
++                    std::process::exit(2);
++                };
++                copy = Some(PathBuf::from(path));
++            }
++            Some(arg) if arg.starts_with("--game=") => copy = Some(PathBuf::from(&arg[7..])),
++            _ => extra.push(arg),
++        }
++    }
++    if preparing {
++        if !extra.is_empty() {
++            eprintln!("Usage: {} --prepare [--game=PATH]", exe.file_stem().unwrap_or_default().to_string_lossy());
++            std::process::exit(2);
++        }
++        if let Err(error) = prepare::run(bin, &dir, copy.as_deref()) {
++            eprintln!("{error}");
++            std::process::exit(1);
++        }
++        return;
+     }
+     // (before any thread: Zakuro reads Windows' data places from these, settings and caches go to data\)
+     unsafe {
+         std::env::set_var("APPDATA", dir.join("data"));
+-        std::env::set_var("LOCALAPPDATA", dir.join("data").join("cache"));
++        std::env::set_var("LOCALAPPDATA", dir.join(cache));
+         // local: Linux reads the XDG places instead (settings, data, shader caches), into data/ too
+         if !cfg!(windows) {
+             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+             std::env::set_var("XDG_CONFIG_HOME", dir.join("data"));
+-            std::env::set_var("XDG_CACHE_HOME", dir.join("data").join("cache"));
++            std::env::set_var("XDG_CACHE_HOME", dir.join(cache));
++            if std::env::var_os("RECOMPLAUNCHER_DATA").is_some() {
++                std::env::set_var("XDG_STATE_HOME", dir.join("data"));
++            }
+         }
+         std::env::set_var("ZAKURO_GAME_LAYOUT", "1");
+         std::env::set_var("ZAKURO_WINDOW_TITLE", NAME);
+@@ -76,21 +125,54 @@ fn main() {
+         std::env::set_var("ZAKURO_PROJECT_URL", PROJECT);
+         std::env::set_var("ZAKURO_FPS_CREDIT", FPS_CREDIT);
+     }
+-    let Some(rom) = rom(&dir) else {
+-        message(&format!("No game in {}.\n\nPut your decrypted copy (.cci or .3ds) there, or run the setup (the installer on Linux) again.", dir.join("game").display()));
++    let selected_title = copy.as_ref().and_then(|path| recomp3ds::rom::Title::load(path).ok())
++        .map(|title| format!("{:016X}", title.program_id()));
++    let explicit = copy.is_some();
++    let Some(rom) = copy.or_else(|| rom(&dir)) else {
++        let under_launcher = std::env::var_os("RECOMPLAUNCHER").as_deref() == Some(OsStr::new("1"));
++        // The ZIP from GitHub carries the setup beside this program: opened by hand w/o a game, the setup comes up
++        let stem = exe.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
++        let setup = bin.join(format!("{stem}-Setup.exe"));
++        if !under_launcher && cfg!(windows) && setup.is_file() && std::process::Command::new(&setup).current_dir(bin).spawn().is_ok() {
++            return;
++        }
++        let text = format!(
++            "No game in {}.\n\nRun {stem}-Setup.exe to install the game from your decrypted copy, use RecompLauncher Easy Setup, or run this program with --prepare --game=PATH.",
++            dir.join("game").display()
++        );
++        if under_launcher {
++            eprintln!("{text}");
++            std::process::exit(2);
++        }
++        message(&text);
+         return;
+     };
++    // (only once there is a game to play: opened by hand in the extracted ZIP, it leaves the folder as it was)
++    for sub in ["game", "recompiled", "saves", "textures", "cheats", "states", "logs", "data"] {
++        let _ = std::fs::create_dir_all(dir.join(sub));
++    }
+     let mut args = vec![rom.to_string_lossy().into_owned(), "--data".into(), dir.to_string_lossy().into_owned()];
+     // (the setup names it after the copy's title id; another region's copy has its own)
+     // (dll on Windows, so on Linux)
+     let ext = std::env::consts::DLL_EXTENSION;
+-    let named = dir.join("recompiled").join(format!("{TITLE}.{ext}"));
+-    let lib = if named.is_file() { Some(named) } else { first(&dir.join("recompiled"), ext) };
++    let named = dir.join("recompiled").join(format!("{}.{ext}", selected_title.as_deref().unwrap_or(TITLE)));
++    let lib = if explicit && selected_title.is_none() {
++        None
++    } else if named.is_file() {
++        Some(named)
++    } else if explicit {
++        None
++    } else {
++        first(&dir.join("recompiled"), ext)
++    };
+     if let Some(lib) = lib {
+         args.push("--recompiled".into());
+         args.push(lib.to_string_lossy().into_owned());
+     }
+-    args.extend(std::env::args().skip(1));
++    if std::env::var_os("RECOMPLAUNCHER_MODE").as_deref() == Some(OsStr::new("bigpicture")) {
++        args.push("--fullscreen".into());
++    }
++    args.extend(extra.into_iter().map(|arg| arg.to_string_lossy().into_owned()));
+     zakuro::set_args(args);
+     zakuro::run(None);
+ }
+diff --git a/crates/game/src/prepare.rs b/crates/game/src/prepare.rs
+new file mode 100644
+index 0000000..5ba6e41
+--- /dev/null
++++ b/crates/game/src/prepare.rs
+@@ -0,0 +1,255 @@
++//! Windowless Easy Setup. The same portable program prepares and plays the game.
++
++use std::fs::{self, File, OpenOptions};
++use std::io::{self, Read};
++use std::path::{Path, PathBuf};
++use std::sync::atomic::AtomicBool;
++
++use recomp3ds::build::{self, Event, Options};
++use recomp3ds::compile::Compiler;
++use recomp3ds::rom::Title;
++
++use crate::TITLE;
++
++// Bump this when the recompiler or the data it builds changes.
++const BUILD_VERSION: &str = "1";
++
++pub fn run(bin: &Path, data: &Path, input: Option<&Path>) -> Result<(), String> {
++    // Both readers detect the container by its header, including a decrypted CIA.
++    let kept = data.join("game/game.3ds");
++    let stamp = data.join("prepared-version");
++    let cache = data.join("cache");
++    let work = cache.join("prepare");
++    let lib = data.join("recompiled").join(format!("{TITLE}.{}", std::env::consts::DLL_EXTENSION));
++    fs::create_dir_all(&cache).map_err(fs_error)?;
++    let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
++        .open(cache.join("prepare.lock")).map_err(fs_error)?;
++    lock.try_lock().map_err(|err| format!("Could not lock the build. If another setup is running, wait for it to finish. {err}"))?;
++    // RecompLauncher can kill the entire process tree, so a cancelled run may leave scratch files.
++    remove_work(&work).map_err(|err| format!("Could not clean previous build files: {err}"))?;
++    println!("progress 0.02 Checking the game copy");
++    let source = input.unwrap_or(&kept);
++    let check = |path: &Path| {
++        let title = Title::load(path).map_err(|err| format!("Choose a readable, decrypted 3DS copy. {err}"))?;
++        if format!("{:016X}", title.program_id()) != TITLE {
++            return Err("Choose the USA edition of Dragon Quest VIII: Journey of the Cursed King.".to_owned());
++        }
++        Ok(())
++    };
++    check(source).map_err(|err| {
++        if input.is_some() { format!("wrong-input game {err}") } else { err }
++    })?;
++
++    let same_copy = source == kept || kept.is_file() && same_file_contents(source, &kept).unwrap_or(false);
++    // The functions the frame rate code writes over are built a second time, as patched (crate::recompiled loads it)
++    let patched_lib = lib.with_extension(format!("patched.{}", std::env::consts::DLL_EXTENSION));
++    if same_copy && lib.is_file() && patched_lib.is_file() && fs::read_to_string(&stamp).as_deref().ok() == Some(BUILD_VERSION) {
++        println!("progress 1 Already built");
++        return Ok(());
++    }
++
++    fs::create_dir_all(work.join("data/3dsrecomp")).map_err(fs_error)?;
++    let hints = data.join("recompiled").join(format!("{TITLE}.hints"));
++    if hints.is_file() && same_copy {
++        fs::copy(&hints, work.join("data/3dsrecomp").join(hints.file_name().unwrap())).map_err(fs_error)?;
++    }
++    // This process only prepares. The compiler, its temp files and its caches all stay in scratch.
++    unsafe {
++        for name in ["APPDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"] {
++            std::env::set_var(name, work.join("data"));
++        }
++        for name in ["LOCALAPPDATA", "XDG_CACHE_HOME", "TMPDIR", "TEMP", "TMP"] {
++            std::env::set_var(name, &work);
++        }
++        std::env::set_var("ZIG_GLOBAL_CACHE_DIR", work.join("zig-global"));
++        std::env::set_var("ZIG_LOCAL_CACHE_DIR", work.join("zig-local"));
++    }
++    // A Zig placed beside the program, else a C compiler on this computer, else Zig downloaded into scratch for this
++    // build only (the releases don't carry it: it is about 100 MB). Zig is pinned, checked against its SHA-256.
++    let zig = match bundled_zig(bin) {
++        bundled if bundled.is_file() => Some(bundled),
++        _ => None,
++    };
++    // The Windows setup passes the compiler the player picked (gcc, clang or zig)
++    let picked = std::env::var_os("ZAKURO_PREPARE_CC").filter(|path| !path.is_empty()).map(PathBuf::from);
++    let compiler = match (picked, zig) {
++        (Some(picked), _) => picked_compiler(picked)?,
++        (None, Some(zig)) => zig_compiler(zig)?,
++        (None, None) => match Compiler::find() {
++            Some(compiler) => compiler,
++            None => {
++                let size = zakuro::zig::download_size().ok_or("No C compiler found, and there is no Zig download for this system. Install gcc or clang, or set CC.")?;
++                println!("progress 0.06 Downloading the C compiler (Zig, {} MB)", size / 1_000_000);
++                let shown = std::cell::Cell::new(0u32);
++                let progress = |done: f32| {
++                    let percent = (done * 100.0) as u32;
++                    if percent > shown.get() {
++                        shown.set(percent);
++                        println!("progress {:.3} Downloading the C compiler (Zig, {percent}%)", 0.06 + 0.04 * done);
++                    }
++                };
++                let tools = work.join("tools");
++                zakuro::zig::download(&tools, &progress, &AtomicBool::new(false))
++                    .map_err(|err| format!("No C compiler found, and Zig could not be downloaded: {err}. Check the connection, or install gcc or clang, or set CC."))?;
++                zig_compiler(downloaded_zig(&tools))?
++            }
++        },
++    };
++    let staged_rom = work.join("game.3ds");
++    let rom = if same_copy {
++        &kept
++    } else {
++        println!("progress 0.05 Keeping a copy for future updates");
++        fs::copy(source, &staged_rom).map_err(fs_error)?;
++        &staged_rom
++    };
++    println!("progress 0.1 Analyzing the game");
++    let out = work.join("out");
++    let options = Options { dir: Some(&out), compiler: Some(compiler.clone()), ..Options::default() };
++    let built = build::build(rom, &options, &|event| match event {
++        Event::Generated { .. } => println!("progress 0.2 Compiling native code"),
++        Event::Compiled { done, total } => println!("progress {:.3} Compiling native code ({done}/{total})", 0.2 + 0.55 * done as f32 / total.max(1) as f32),
++        Event::Built { .. } => (),
++        Event::Note(note) => println!("{note}"),
++        Event::Installed(_) => (),
++    })?;
++
++    println!("progress 0.76 Compiling the frame rate code");
++    let patched_out = work.join("out-patched");
++    let patch = patch_words(&zakuro::dq8_recompile_patch());
++    let options = Options { dir: Some(&patched_out), compiler: Some(compiler), patch, ..Options::default() };
++    let patched = build::build(rom, &options, &|event| match event {
++        Event::Compiled { done, total } => println!("progress {:.3} Compiling the frame rate code ({done}/{total})", 0.76 + 0.15 * done as f32 / total.max(1) as f32),
++        Event::Built { .. } => println!("progress 0.92 Installing the compiled libraries"),
++        Event::Note(note) => println!("{note}"),
++        _ => (),
++    })?;
++
++    // Install only complete files. Until the final stamp is written, a retry builds again.
++    fs::create_dir_all(kept.parent().unwrap()).map_err(fs_error)?;
++    fs::create_dir_all(lib.parent().unwrap()).map_err(fs_error)?;
++    if stamp.exists() {
++        fs::remove_file(&stamp).map_err(fs_error)?;
++    }
++    fs::rename(built, &lib).map_err(fs_error)?;
++    fs::rename(patched, &patched_lib).map_err(fs_error)?;
++    if !same_copy {
++        fs::rename(staged_rom, kept).map_err(fs_error)?;
++        if hints.exists() {
++            fs::remove_file(hints).map_err(fs_error)?;
++        }
++    }
++    fs::write(work.join("prepared-version"), BUILD_VERSION).map_err(fs_error)?;
++    fs::rename(work.join("prepared-version"), stamp).map_err(fs_error)?;
++    remove_work(&work).map_err(fs_error)?;
++    println!("progress 1 Ready to play");
++    Ok(())
++}
++
++/// the "address value" lines (hex) of a 3dsrecomp --patch list
++fn patch_words(text: &str) -> Vec<(u32, u32)> {
++    text.lines()
++        .filter(|line| !line.starts_with('#'))
++        .filter_map(|line| {
++            let (address, value) = line.trim().split_once(' ')?;
++            Some((u32::from_str_radix(address, 16).ok()?, u32::from_str_radix(value, 16).ok()?))
++        })
++        .collect()
++}
++
++fn remove_work(path: &Path) -> io::Result<()> {
++    match fs::remove_dir_all(path) {
++        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
++        result => result,
++    }
++}
++
++fn zig_name() -> &'static str {
++    if cfg!(windows) { "zig.exe" } else { "zig" }
++}
++
++fn bundled_zig(bin: &Path) -> PathBuf {
++    bin.join("tools/zig").join(zig_name())
++}
++
++fn downloaded_zig(tools: &Path) -> PathBuf {
++    tools.join("zig-0.17.0").join(zig_name())
++}
++
++/// the compiler the player picked in the setup; zig as zig cc, gcc and clang as they are
++fn picked_compiler(path: PathBuf) -> Result<Compiler, String> {
++    if !path.is_file() {
++        return Err(format!("The C compiler {} was not found.", path.display()));
++    }
++    let name = path.file_stem().map(|stem| stem.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
++    if name == "zig" {
++        return zig_compiler(path);
++    }
++    println!("C compiler: {}", path.display());
++    if cfg!(windows) {
++        let program = path.to_str().ok_or("The compiler's path is not valid Unicode.")?.to_owned();
++        Ok(Compiler::new(std::env::current_exe().map_err(fs_error)?, &["--compiler-run", &program]))
++    } else {
++        Ok(Compiler::new(path, &[]))
++    }
++}
++
++/// zig cc; on Windows through this program, so compiling opens no console window per C file
++fn zig_compiler(zig: PathBuf) -> Result<Compiler, String> {
++    if cfg!(windows) {
++        let zig = zig.to_str().ok_or("The compiler's path is not valid Unicode.")?.to_owned();
++        Ok(Compiler::new(std::env::current_exe().map_err(fs_error)?, &["--compiler-child", &zig]))
++    } else {
++        Ok(Compiler::new(zig, &["cc"]))
++    }
++}
++
++#[cfg(windows)]
++pub fn compiler_child(mut args: impl Iterator<Item = std::ffi::OsString>, zig_cc: bool) -> ! {
++    use std::os::windows::process::CommandExt;
++
++    // Compilers are console programs. Recompiling from the GUI must not open a console per C file.
++    // --compiler-child runs zig as zig cc, --compiler-run runs gcc or clang as it is.
++    let Some(program) = args.next() else {
++        eprintln!("--compiler-child needs the compiler's path");
++        std::process::exit(2);
++    };
++    let mut command = std::process::Command::new(program);
++    if zig_cc {
++        command.arg("cc");
++    }
++    let status = command
++        .args(args)
++        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
++        .status();
++    match status {
++        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
++        Err(err) => {
++            eprintln!("Could not run the bundled C compiler: {err}");
++            std::process::exit(1);
++        }
++    }
++}
++
++fn fs_error(err: io::Error) -> String {
++    format!("Could not prepare the game's data folder: {err}")
++}
++
++fn same_file_contents(a: &Path, b: &Path) -> io::Result<bool> {
++    let (mut a, mut b) = (File::open(a)?, File::open(b)?);
++    let mut remaining = a.metadata()?.len();
++    if remaining != b.metadata()?.len() {
++        return Ok(false);
++    }
++    let (mut lhs, mut rhs) = (vec![0; 65536], vec![0; 65536]);
++    while remaining != 0 {
++        let size = remaining.min(lhs.len() as u64) as usize;
++        a.read_exact(&mut lhs[..size])?;
++        b.read_exact(&mut rhs[..size])?;
++        if lhs[..size] != rhs[..size] {
++            return Ok(false);
++        }
++        remaining -= size as u64;
++    }
++    Ok(true)
++}
+diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
+index 289ed42..281b92c 100644
+--- a/crates/zakuro/src/lib.rs
++++ b/crates/zakuro/src/lib.rs
+@@ -20,7 +20,7 @@ mod pro_controller;
+ mod recompile;
+ mod report;
+ mod settings;
+-mod zig;
++pub mod zig;
+ 
+ use std::path::{Path, PathBuf};
+ use std::time::{Duration, Instant};
+@@ -44,6 +44,7 @@ use recompile::{Job, Stage, Toolchain, Wanted};
+ use settings::{CameraSource, MicrophoneSource, Renderer, Screens, Settings};
+ 
+ pub use zakuro_core::memory::Memory;
++pub use zakuro_core::dq8::recompile_patch as dq8_recompile_patch;
+ pub use zakuro_core::recompiled::Linked;
+ 
+ use crate::settings::Orientation;
+@@ -1554,6 +1555,10 @@ impl App {
+     /// puts games in line to recompile after the ones already there, each getting its turn once the one b4 it is done
+     /// download says the player agreed to download a compiler if there's none
+     fn recompile(&mut self, games: Vec<Wanted>, download: bool) {
++        if std::env::var("RECOMPLAUNCHER").as_deref() == Ok("1") {
++            self.menus.message = Some("Use RecompLauncher to rebuild this game.".into());
++            return;
++        }
+         self.download_compiler = download;
+         if self.toolchain(&games).is_none() {
+             return;

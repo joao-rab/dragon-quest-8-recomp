@@ -1,0 +1,7 @@
+DragonQuestVIII-Setup.exe
+DragonQuestVIII-Setup.ini
+files/3dsrecomp.exe
+kit/setup/game.bin
+kit/setup/setup.res
+dist/
+__pycache__/
