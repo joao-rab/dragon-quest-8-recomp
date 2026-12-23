@@ -65,7 +65,7 @@ index 0000000..d1ec68d
 +zakuro = { path = "../zakuro" }
 diff --git a/crates/game/src/main.rs b/crates/game/src/main.rs
 new file mode 100644
-index 0000000..3e08157
+index 0000000..86632e0
 --- /dev/null
 +++ b/crates/game/src/main.rs
 @@ -0,0 +1,111 @@
@@ -3031,7 +3031,7 @@ index 0000000..28921e8
 +    }
 +}
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..289ed42 100644
+index 301e984..88d65fd 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -5,11 +5,16 @@ mod audio;
@@ -3559,8 +3559,10 @@ index 301e984..289ed42 100644
 +                    };
 +                    let shown = number.map_or_else(|| gamepad::button_name(button).to_owned(), |number| i18n::trf("Button {n}", &[("n", &number.to_string())]));
 +                    self.menus.toast = Some((i18n::trf("{name} set to {shown}", &[("name", i18n::tr(name)), ("shown", &shown)]), Instant::now()));
-+                }
-+                self.apply_settings();
+                 }
+                 self.apply_settings();
+-            } else if button == gilrs::Button::Mode && self.game.is_some() {
+-                self.menus.menu_open = !self.menus.menu_open;
 +            }
 +        }
 +        self.pad_shortcuts();
@@ -3623,7 +3625,7 @@ index 301e984..289ed42 100644
 +            for &button in &held {
 +                if !self.combo_capture.contains(&button) {
 +                    self.combo_capture.push(button);
-                 }
++                }
 +            }
 +            if held.is_empty() && !self.combo_capture.is_empty() {
 +                let combo: Vec<gilrs::Button> = std::mem::take(&mut self.combo_capture).into_iter().take(2).collect();
@@ -3631,9 +3633,7 @@ index 301e984..289ed42 100644
 +                let action = ShortcutAction::ALL[index];
 +                self.menus.toast = Some((i18n::trf("{name} set to {shown}", &[("name", i18n::tr(action.name())), ("shown", &gamepad::combo_name(&combo))]), Instant::now()));
 +                self.settings.shortcuts.set_pad(action, combo);
-                 self.apply_settings();
--            } else if button == gilrs::Button::Mode && self.game.is_some() {
--                self.menus.menu_open = !self.menus.menu_open;
++                self.apply_settings();
 +            }
 +            self.pad_shortcuts_held = ShortcutAction::ALL.to_vec();
 +            self.gamepads.suppress(Vec::new());
@@ -3710,7 +3710,7 @@ index 301e984..289ed42 100644
 +                    (true, false) => "Custom textures on, but there is no pack in the textures folder",
 +                };
 +                self.menus.toast = Some((i18n::tr(text).to_owned(), Instant::now()));
-             }
++            }
 +            ShortcutAction::Layout => self.set_layout(self.active.layout.next()),
 +            // local: saving the game's textures, on and off while playing
 +            ShortcutAction::TextureDump if self.game.is_some() => {
@@ -3718,7 +3718,7 @@ index 301e984..289ed42 100644
 +                self.apply_settings();
 +                let text = if self.settings.dump_textures { "Texture dump on" } else { "Texture dump off" };
 +                self.menus.toast = Some((i18n::tr(text).to_owned(), Instant::now()));
-+            }
+             }
 +            ShortcutAction::Fullscreen => self.toggle_fullscreen(),
 +            _ => {}
          }
@@ -3911,7 +3911,7 @@ index 301e984..289ed42 100644
                  self.next_frame = Instant::now();
              }
          }
-@@ -1383,21 +1852,22 @@ impl App {
+@@ -1383,21 +1852,24 @@ impl App {
              audio.hold();
          }
  
@@ -3937,20 +3937,21 @@ index 301e984..289ed42 100644
          let waits = self.backend.as_ref().is_some_and(Backend::waits_for_display);
 -        let unshown = if fast { Instant::now() < self.next_shown } else { skips_showing(playing, behind, waits, self.skipped) };
 +        // local: refreshing faster than the display, the frames between two of its refreshes go unshown, like fast forward's
-+        let faster = frame_time() < self.display_refresh;
++        // With either kind of VSync, not only a waiting presenter: "latest ready" doesn't count as waiting, but a driver
++        // still held every present past the display's rate, and the game w/ it (90 a second ran slow at 75 Hz)
++        let faster = (waits || self.settings.vsync) && frame_time() < self.display_refresh;
 +        let unshown = if fast || faster { Instant::now() < self.next_shown } else { skips_showing(playing, behind, waits, self.skipped) };
          if unshown {
              self.skipped += 1;
          } else {
-@@ -1405,7 +1875,16 @@ impl App {
+@@ -1405,7 +1877,15 @@ impl App {
              let start = Instant::now();
              self.present(event_loop);
              // the next one a frame later, or right away after falling behind, at the console's rate on average
 -            self.next_shown = (self.next_shown + FRAME_TIME).max(Instant::now() - FRAME_TIME);
 +            // just under the display's rate when presents wait for it: at exactly its rate the queue stays full
 +            let every = match (faster, waits) {
-+                (true, true) => self.display_refresh + self.display_refresh / 200,
-+                (true, false) => self.display_refresh,
++                (true, _) => self.display_refresh + self.display_refresh / 200,
 +                _ => FRAME_TIME,
 +            };
 +            // local: never more than one showing ahead of now: shown 75 times a second w/ a 60th added each time, it ran
@@ -3960,7 +3961,25 @@ index 301e984..289ed42 100644
              self.spent.showing.add(start.elapsed());
              self.shown += 1;
          }
-@@ -1423,9 +1902,13 @@ impl App {
+@@ -1416,6 +1896,17 @@ impl App {
+             self.last_title_update = Instant::now();
+             if let Some(game) = &self.game {
+                 let Spent { emulating, showing } = std::mem::take(&mut self.spent);
++                // local: w/ a game faster than the display, its real speed goes to the log every 5 seconds
++                static TICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++                if frame_time() < self.display_refresh && TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 10 == 9 {
++                    log::info!(
++                        "pacing: {:.1} frames emulated (target {:.1}) and {shown:.1} shown a second, display {:.1} Hz, VSync {}",
++                        game.fps,
++                        1.0 / frame_time().as_secs_f64(),
++                        1.0 / self.display_refresh.as_secs_f64(),
++                        match (self.settings.vsync, self.settings.vsync_classic) { (false, _) => "off", (true, true) => "classic", _ => "new" }
++                    );
++                }
+                 log::debug!(
+                     target: "zakuro::fps",
+                     "{:.1} frames emulated and {shown:.1} shown a second, emulating took {emulating}, showing {showing}",
+@@ -1423,9 +1914,13 @@ impl App {
                  );
              }
              if let Some(window) = &self.window {
@@ -3977,7 +3996,7 @@ index 301e984..289ed42 100644
                  };
                  window.set_title(&title);
              }
-@@ -1448,7 +1931,7 @@ impl App {
+@@ -1448,7 +1943,7 @@ impl App {
              Some(replay) => replay.input(game.frame),
              // with --focus-pad, a window in front of the game keeps the controller
              None if self.options.focus_pad && !self.focused => self.keyboard.state(),
@@ -3986,7 +4005,7 @@ index 301e984..289ed42 100644
          };
          game.frame += 1;
          if let Some(recorder) = &mut game.recorder {
-@@ -1467,9 +1950,14 @@ impl App {
+@@ -1467,9 +1962,14 @@ impl App {
          }
          game.count_frame();
          let sound = game.system.take_audio();
@@ -4004,7 +4023,7 @@ index 301e984..289ed42 100644
          }
          match outcome {
              FrameOutcome::Completed => {}
-@@ -1623,9 +2111,9 @@ impl App {
+@@ -1623,9 +2123,9 @@ impl App {
          match saved {
              Ok(()) => {
                  log::info!("saved the state to {} in {:?}", path.display(), started.elapsed());
@@ -4016,7 +4035,7 @@ index 301e984..289ed42 100644
          }
          // the time it took isn't the game's to make up
          self.next_frame = Instant::now();
-@@ -1638,14 +2126,14 @@ impl App {
+@@ -1638,14 +2138,14 @@ impl App {
          let Some(game) = &mut self.game else { return };
          let loaded = std::fs::read(&path)
              .map_err(|error| match error.kind() {
@@ -4033,7 +4052,7 @@ index 301e984..289ed42 100644
                  self.menus.menu_open = false;
                  // the overlay's line was about the memory b4, the next frame gives the one about the state
                  self.overlay_corner = None;
-@@ -1653,7 +2141,8 @@ impl App {
+@@ -1653,7 +2153,8 @@ impl App {
                      audio.clear();
                  }
              }
@@ -4043,7 +4062,7 @@ index 301e984..289ed42 100644
          }
          self.next_frame = Instant::now();
      }
-@@ -1674,6 +2163,27 @@ impl App {
+@@ -1674,6 +2175,27 @@ impl App {
  
      /// the menus, and the actions they asked for, done
      fn interface(&mut self, event_loop: &ActiveEventLoop) -> Overlay {
@@ -4071,7 +4090,7 @@ index 301e984..289ed42 100644
          // when the chosen slot was saved to, while the menu shows it
          let saved = self
              .menus
-@@ -1683,10 +2193,11 @@ impl App {
+@@ -1683,10 +2205,11 @@ impl App {
              .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
              .map(ago);
          let program_id = self.program_id();
@@ -4084,7 +4103,7 @@ index 301e984..289ed42 100644
          let keyboard = self.game.as_ref().and_then(|game| game.system.keyboard_request().cloned());
          let room = self.room.as_ref().filter(|_| self.menus.multiplayer_open).map(|connection| {
              let members = connection.members();
-@@ -1848,3 +2359,25 @@ mod tests {
+@@ -1848,3 +2371,25 @@ mod tests {
          assert!(!skips_showing(false, true, true, 0), "paused");
      }
  }
@@ -4112,7 +4131,7 @@ index 301e984..289ed42 100644
 +}
 diff --git a/crates/zakuro/src/look.rs b/crates/zakuro/src/look.rs
 new file mode 100644
-index 0000000..721258f
+index 0000000..04ffc81
 --- /dev/null
 +++ b/crates/zakuro/src/look.rs
 @@ -0,0 +1,458 @@
