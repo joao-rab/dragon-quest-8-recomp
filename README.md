@@ -78,25 +78,9 @@ DragonQuestVIII\
 
 ## Frame rate
 
+**FRAME RATE ABOVE 30 IS EXPERIMENTAL, GLITCHES MIGHT HAPPEN.**
+
 Pick the frame rate in **Settings → Display → Frame rate**: 30 (the game's own), 60 (the default), 90 or 120. It changes at once. Above your monitor's refresh rate the extra pictures aren't shown, and battles and busy places may not keep up above 60. **CPU clock** in **Settings → System** (100% to 300%) lets the console's CPU do more between two refreshes, like Citra's clock setting, for places that slow down. Turn off any 60 FPS cheat of your own.
-
-The game counts pictures, not time. At a higher rate the screens refresh at that rate, the game waits one refresh a picture and its per-picture steps are scaled by 30 / rate so the game keeps its speed:
-
-- Field: movement, animation timelines, acceleration, damping, turn limit, play time clock, camera turning, zoom and follow.
-- At 30 the game's own words are written back, also over a save state made at another rate. The window's fps counts the game's pictures, not screen refreshes.
-- **Settings → Display → VSync** has three choices: Off (default), **Classic** (plain FIFO: pictures wait in a queue) and **No queue** (the newest picture at each refresh of the monitor; where the graphics card can't, it is like Classic). Both avoid tearing; No queue fixed stutters Classic caused on a Radeon RX 9060 XT. With a frame rate above the monitor's refresh and either VSync on, only one picture a refresh is shown, so the game keeps its speed (the log then has a `pacing:` line every 5 seconds). It changes at once. Fast forward never waits for the monitor.
-- Alchemy pot: its animations are scaled by 60 / rate, so the candle and smoke keep the original speed.
-- Battles: one picture a refresh (the game's clock-based cap is left out), animations scaled by 45 / rate.
-- Message window: the text and its pauses step on a 30 a second tick (routine at `0053BD80`, called from the window's handler at `0020874C`). When the game runs the window in a loop within one picture (picking **Yes** closes it at once), the safety valve below lets it run, so it can't hang there.
-- Picking things up (barrels, pots): the countdown at `[obj+144]` (decrement at `003C08F4`) steps on the same tick.
-- Talking mouths: the lip sync's key counter (`0025427C`) steps on the same tick.
-- Cutscenes: people's moves and the scene camera (their command queues at `0029128C` and `0028DC04`) step on the same tick.
-- Fades between animations: their weight and counter (`0027F16C`, update at `0027F138`) step on the same tick, so a script waiting for one to end sees it (before, at 60 and up, the ship at Port Prospect could rock for ever).
-- Event scripts (NPCs walking about, the waits between the lines of a scene): each script runs on the same tick (its resume at `004639A4` goes through `0053BFA4`). When the game waits for a script or a scene queue in the same picture, a safety valve (`0053BF60`) lets it run, so it can't hang there.
-- Anything else (menus, events): the game's own code.
-
-Known gaps (to do):
-- In some cutscenes a character sets off a little earlier than at 30 (slot 4's: the hero follows Jessica about a second early).
 
 ## Right stick camera
 
@@ -137,14 +121,9 @@ A key or combination that another shortcut had moves to the new one; L2 + R2 and
 ## Controls
 
 Open **Settings → Controls**. Click a binding, then press and release a key or button; Esc cancels. The **Held now** line at the top shows the 3DS buttons you are pressing. Controller buttons that Windows has no name for are saved by number.
-
-**Switch Pro controllers** (057e:2009) are read through SDL3, both in the game and in the menu. Plus is Start and minus is Select. L/R and ZL/ZR map to the matching 3DS buttons. The left stick moves the Circle Pad and the right stick moves the C Stick. L3/R3 can be assigned to any action. Other controllers use Windows.Gaming.Input through gilrs. The log shows `SDL3 Switch Pro connected` when the dedicated reader opens the controller.
-
 ## Fast forward
 
 Press **Tab**, or the controller shortcut (R3 by default), to switch between normal speed and fast forward. Set the limit in **Settings → System → Fast forward limit**: at least 100%, 200% (twice normal speed) by default. The overlay shows the limit; the speed you actually reach depends on your PC.
-
-**The sound speeds up with the game and keeps its pitch** (2x at 200%, up to 8x). If your PC can't reach the limit, the sound follows the real speed instead of cutting out, and when you turn fast forward off it eases back to normal speed. Each session starts at normal speed and remembers the limit.
 
 ## Textures
 
