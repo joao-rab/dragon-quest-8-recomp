@@ -1,5 +1,7 @@
 # Dragon Quest VIII: Journey of the Cursed King · Native PC Kit
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 > **AI disclosure** — This kit was developed with the help of artificial intelligence (AI).
 
 Build a native Windows or Linux version of *Dragon Quest VIII: Journey of the Cursed King* from your own Nintendo 3DS copy. The game's ARM code is recompiled to C by [3dsrecomp](https://github.com/fearkov/3dsrecomp) and compiled on your PC. [Zakuro](https://github.com/fearkov/zakuro) runs it with its own kernel, services, GPU and sound. This kit targets the **USA release (`000400000018F100`, without updates)** and runs it at 30, 60, 90 or 120 frames a second at the game's own speed, with code built into the kit. The kit contains no game code or data.
