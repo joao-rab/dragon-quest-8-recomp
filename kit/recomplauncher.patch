@@ -1,24 +1,8 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index 6727e77..4f1c2ee 100644
+index 6727e77..d9cea6c 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -3101,7 +3101,6 @@ dependencies = [
- [[package]]
- name = "recomp-abi"
- version = "0.1.0"
--source = "git+https://github.com/fearkov/3dsrecomp#730fbac3b104a904d1a3d2faab8b3c903fad7a09"
- dependencies = [
-  "libloading",
- ]
-@@ -3109,7 +3108,6 @@ dependencies = [
- [[package]]
- name = "recomp3ds"
- version = "0.1.0"
--source = "git+https://github.com/fearkov/3dsrecomp#730fbac3b104a904d1a3d2faab8b3c903fad7a09"
- dependencies = [
-  "libc",
-  "recomp-abi",
-@@ -4732,6 +4730,7 @@ dependencies = [
+@@ -4732,6 +4732,7 @@ dependencies = [
  name = "zakuro-game"
  version = "0.1.0"
  dependencies = [
@@ -26,19 +10,6 @@ index 6727e77..4f1c2ee 100644
   "zakuro",
  ]
  
-diff --git a/Cargo.toml b/Cargo.toml
-index 33dee3e..4935580 100644
---- a/Cargo.toml
-+++ b/Cargo.toml
-@@ -55,3 +55,8 @@ lto = "thin"
- codegen-units = 4
- panic = "unwind"
- debug = 1
-+
-+# kit: 3dsrecomp with kit/3dsrecomp-local.patch, cloned beside this tree (same commit as Cargo.lock had)
-+[patch."https://github.com/fearkov/3dsrecomp"]
-+recomp3ds = { path = "../3dsrecomp" }
-+recomp-abi = { path = "../3dsrecomp/abi" }
 diff --git a/crates/game/Cargo.toml b/crates/game/Cargo.toml
 index d1ec68d..ebf48ad 100644
 --- a/crates/game/Cargo.toml
@@ -50,7 +21,7 @@ index d1ec68d..ebf48ad 100644
 +recomp3ds = { git = "https://github.com/fearkov/3dsrecomp" }
  zakuro = { path = "../zakuro" }
 diff --git a/crates/game/src/main.rs b/crates/game/src/main.rs
-index 3e08157..d2a940b 100644
+index 86632e0..1cfb9fe 100644
 --- a/crates/game/src/main.rs
 +++ b/crates/game/src/main.rs
 @@ -12,8 +12,11 @@
@@ -65,14 +36,7 @@ index 3e08157..d2a940b 100644
  // (the game is chosen when building: ZAKURO_GAME_TITLE and ZAKURO_GAME_NAME, the Miracle Mask w/o them)
  const TITLE: &str = match option_env!("ZAKURO_GAME_TITLE") {
      Some(title) => title,
-@@ -41,11 +44,17 @@ const FPS_CREDIT: &str = match option_env!("ZAKURO_FPS_CREDIT") {
- fn first(dir: &Path, ext: &str) -> Option<PathBuf> {
-     let mut found: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.filter_map(|entry| entry.ok().map(|entry| entry.path()))
-         .filter(|path| path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(ext))).collect();
-+    // (<library>.patched.<ext> is loaded beside its library, never by itself)
-+    found.retain(|path| !path.file_stem().is_some_and(|stem| stem.to_string_lossy().ends_with(".patched")));
-     found.sort();
-     found.into_iter().next()
+@@ -46,6 +49,10 @@ fn first(dir: &Path, ext: &str) -> Option<PathBuf> {
  }
  
  fn rom(dir: &Path) -> Option<PathBuf> {
@@ -83,7 +47,7 @@ index 3e08157..d2a940b 100644
      let mut found: Vec<PathBuf> = std::fs::read_dir(dir.join("game")).ok()?
          .filter_map(|entry| entry.ok().map(|entry| entry.path()))
          .filter(|path| path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["cci", "3ds", "cxi", "cia"].contains(&e.to_ascii_lowercase().as_str())))
-@@ -56,19 +65,59 @@ fn rom(dir: &Path) -> Option<PathBuf> {
+@@ -56,19 +63,59 @@ fn rom(dir: &Path) -> Option<PathBuf> {
  
  fn main() {
      let exe = std::env::current_exe().expect("where the program is");
@@ -148,7 +112,7 @@ index 3e08157..d2a940b 100644
          }
          std::env::set_var("ZAKURO_GAME_LAYOUT", "1");
          std::env::set_var("ZAKURO_WINDOW_TITLE", NAME);
-@@ -76,21 +125,54 @@ fn main() {
+@@ -76,21 +123,54 @@ fn main() {
          std::env::set_var("ZAKURO_PROJECT_URL", PROJECT);
          std::env::set_var("ZAKURO_FPS_CREDIT", FPS_CREDIT);
      }
@@ -210,10 +174,10 @@ index 3e08157..d2a940b 100644
  }
 diff --git a/crates/game/src/prepare.rs b/crates/game/src/prepare.rs
 new file mode 100644
-index 0000000..5ba6e41
+index 0000000..ca3a7dc
 --- /dev/null
 +++ b/crates/game/src/prepare.rs
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,230 @@
 +//! Windowless Easy Setup. The same portable program prepares and plays the game.
 +
 +use std::fs::{self, File, OpenOptions};
@@ -257,9 +221,7 @@ index 0000000..5ba6e41
 +    })?;
 +
 +    let same_copy = source == kept || kept.is_file() && same_file_contents(source, &kept).unwrap_or(false);
-+    // The functions the frame rate code writes over are built a second time, as patched (crate::recompiled loads it)
-+    let patched_lib = lib.with_extension(format!("patched.{}", std::env::consts::DLL_EXTENSION));
-+    if same_copy && lib.is_file() && patched_lib.is_file() && fs::read_to_string(&stamp).as_deref().ok() == Some(BUILD_VERSION) {
++    if same_copy && lib.is_file() && fs::read_to_string(&stamp).as_deref().ok() == Some(BUILD_VERSION) {
 +        println!("progress 1 Already built");
 +        return Ok(());
 +    }
@@ -321,24 +283,13 @@ index 0000000..5ba6e41
 +    };
 +    println!("progress 0.1 Analyzing the game");
 +    let out = work.join("out");
-+    let options = Options { dir: Some(&out), compiler: Some(compiler.clone()), ..Options::default() };
++    let options = Options { dir: Some(&out), compiler: Some(compiler), ..Options::default() };
 +    let built = build::build(rom, &options, &|event| match event {
 +        Event::Generated { .. } => println!("progress 0.2 Compiling native code"),
-+        Event::Compiled { done, total } => println!("progress {:.3} Compiling native code ({done}/{total})", 0.2 + 0.55 * done as f32 / total.max(1) as f32),
-+        Event::Built { .. } => (),
++        Event::Compiled { done, total } => println!("progress {:.3} Compiling native code ({done}/{total})", 0.2 + 0.7 * done as f32 / total.max(1) as f32),
++        Event::Built { .. } => println!("progress 0.92 Installing the compiled library"),
 +        Event::Note(note) => println!("{note}"),
 +        Event::Installed(_) => (),
-+    })?;
-+
-+    println!("progress 0.76 Compiling the frame rate code");
-+    let patched_out = work.join("out-patched");
-+    let patch = patch_words(&zakuro::dq8_recompile_patch());
-+    let options = Options { dir: Some(&patched_out), compiler: Some(compiler), patch, ..Options::default() };
-+    let patched = build::build(rom, &options, &|event| match event {
-+        Event::Compiled { done, total } => println!("progress {:.3} Compiling the frame rate code ({done}/{total})", 0.76 + 0.15 * done as f32 / total.max(1) as f32),
-+        Event::Built { .. } => println!("progress 0.92 Installing the compiled libraries"),
-+        Event::Note(note) => println!("{note}"),
-+        _ => (),
 +    })?;
 +
 +    // Install only complete files. Until the final stamp is written, a retry builds again.
@@ -348,7 +299,6 @@ index 0000000..5ba6e41
 +        fs::remove_file(&stamp).map_err(fs_error)?;
 +    }
 +    fs::rename(built, &lib).map_err(fs_error)?;
-+    fs::rename(patched, &patched_lib).map_err(fs_error)?;
 +    if !same_copy {
 +        fs::rename(staged_rom, kept).map_err(fs_error)?;
 +        if hints.exists() {
@@ -360,17 +310,6 @@ index 0000000..5ba6e41
 +    remove_work(&work).map_err(fs_error)?;
 +    println!("progress 1 Ready to play");
 +    Ok(())
-+}
-+
-+/// the "address value" lines (hex) of a 3dsrecomp --patch list
-+fn patch_words(text: &str) -> Vec<(u32, u32)> {
-+    text.lines()
-+        .filter(|line| !line.starts_with('#'))
-+        .filter_map(|line| {
-+            let (address, value) = line.trim().split_once(' ')?;
-+            Some((u32::from_str_radix(address, 16).ok()?, u32::from_str_radix(value, 16).ok()?))
-+        })
-+        .collect()
 +}
 +
 +fn remove_work(path: &Path) -> io::Result<()> {
@@ -470,7 +409,7 @@ index 0000000..5ba6e41
 +    Ok(true)
 +}
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 289ed42..281b92c 100644
+index 88d65fd..2d64a5a 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -20,7 +20,7 @@ mod pro_controller;
@@ -482,15 +421,7 @@ index 289ed42..281b92c 100644
  
  use std::path::{Path, PathBuf};
  use std::time::{Duration, Instant};
-@@ -44,6 +44,7 @@ use recompile::{Job, Stage, Toolchain, Wanted};
- use settings::{CameraSource, MicrophoneSource, Renderer, Screens, Settings};
- 
- pub use zakuro_core::memory::Memory;
-+pub use zakuro_core::dq8::recompile_patch as dq8_recompile_patch;
- pub use zakuro_core::recompiled::Linked;
- 
- use crate::settings::Orientation;
-@@ -1554,6 +1555,10 @@ impl App {
+@@ -1554,6 +1554,10 @@ impl App {
      /// puts games in line to recompile after the ones already there, each getting its turn once the one b4 it is done
      /// download says the player agreed to download a compiler if there's none
      fn recompile(&mut self, games: Vec<Wanted>, download: bool) {

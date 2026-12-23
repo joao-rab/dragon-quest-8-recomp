@@ -68,8 +68,6 @@ with tempfile.TemporaryDirectory(prefix="dragon quest ") as temporary:
     assert not cheat.exists()
     cheat.parent.mkdir(exist_ok=True)
     cheat.write_text("user change")
-    # the second library, of the functions the frame rate code writes over
-    assert len(list((data / "recompiled").glob("000400000018F100.patched.*"))) == 1
     valid.unlink()
     result = prepare()
     assert result.returncode == 0 and "progress 1 Already built" in result.stdout

@@ -22,8 +22,6 @@ permissions:
 env:
   ZAKURO_REPO: https://github.com/fearkov/zakuro.git
   ZAKURO_COMMIT: '14e5786904727f8438600741e6b74b65be5e9f42'     # Zakuro 0.2.33, the base of kit/zakuro-local.patch
-  RECOMP_REPO: https://github.com/fearkov/3dsrecomp.git
-  RECOMP_COMMIT: '730fbac3b104a904d1a3d2faab8b3c903fad7a09'     # the base of kit/3dsrecomp-local.patch
   EXE: DragonQuestVIII
   # cargo's binary keeps its name in Zakuro's crates/game; the packages rename it to EXE
   BIN: LaytonMiracleMask
@@ -89,9 +87,6 @@ jobs:
           git checkout "$ZAKURO_COMMIT"
           git apply --whitespace=nowarn "$GITHUB_WORKSPACE/kit/zakuro-local.patch"
           git apply --whitespace=nowarn "$GITHUB_WORKSPACE/kit/recomplauncher.patch"
-          git clone "$RECOMP_REPO" "$RUNNER_TEMP/3dsrecomp"
-          git -C "$RUNNER_TEMP/3dsrecomp" checkout "$RECOMP_COMMIT"
-          git -C "$RUNNER_TEMP/3dsrecomp" apply --whitespace=nowarn "$GITHUB_WORKSPACE/kit/3dsrecomp-local.patch"
           ZAKURO_KIT_VERSION="${VERSION#v}" cargo build --locked --release -p zakuro-game
 
       - name: Package the portable game
@@ -174,9 +169,6 @@ jobs:
           git -C "$RUNNER_TEMP/zakuro" checkout "$ZAKURO_COMMIT"
           git -C "$RUNNER_TEMP/zakuro" apply --whitespace=nowarn "$GITHUB_WORKSPACE/kit/zakuro-local.patch"
           git -C "$RUNNER_TEMP/zakuro" apply --whitespace=nowarn "$GITHUB_WORKSPACE/kit/recomplauncher.patch"
-          git clone "$RECOMP_REPO" "$RUNNER_TEMP/3dsrecomp"
-          git -C "$RUNNER_TEMP/3dsrecomp" checkout "$RECOMP_COMMIT"
-          git -C "$RUNNER_TEMP/3dsrecomp" apply --whitespace=nowarn "$GITHUB_WORKSPACE/kit/3dsrecomp-local.patch"
           cd "$RUNNER_TEMP/zakuro"
           RUSTFLAGS='-C link-self-contained=no' CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true \
             ZAKURO_KIT_VERSION="${VERSION#v}" cargo +stable build --locked --release --target "$TARGET" -p zakuro-game

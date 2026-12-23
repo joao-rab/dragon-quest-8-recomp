@@ -31,13 +31,13 @@ Build a native Windows or Linux version of *Dragon Quest VIII: Journey of the Cu
 | **C compiler** | Leave it empty, or pick `clang.exe`, `gcc.exe` or `zig.exe` |
 | **Install folder** | A separate, writable folder for the finished game |
 
-The setup copies the program into the install folder and runs `DragonQuestVIII.exe --prepare`, which keeps your copy as `game\game.3ds`, recompiles it and installs the two libraries. **Nothing is written outside the install folder.**
+The setup copies the program into the install folder and runs `DragonQuestVIII.exe --prepare`, which keeps your copy as `game\game.3ds`, recompiles it and installs the library. **Nothing is written outside the install folder.**
 
 ### Updating and recompiling
 
 Run the newer setup over the same folder. Saves, settings, textures, cheats and save states stay; an install made by an older setup keeps working, and the old copy in `game\` is replaced by `game\game.3ds`. While you play, Zakuro writes hints about code the first build missed (`recompiled\*.hints`), which the next build of the same copy uses.
 
-The frame rate code changes 18 of the game's functions in memory, so the recompiled code no longer matches them. Preparing recompiles those functions a second time, with the change applied, into `recompiled\000400000018F100.patched.dll`; without that file the game interprets them, which costs about 1% of the instructions of a frame.
+The frame rate code changes 18 of the game's functions in memory, so the recompiled code no longer matches them and the game interprets them, which costs about 1% of the instructions of a frame.
 
 ## RecompLauncher
 
@@ -64,7 +64,7 @@ DragonQuestVIII\
 ├─ DragonQuestVIII.exe     opens the game directly (no library window)
 ├─ SDL3.dll                Switch Pro input on Windows (keep SDL3-LICENSE.txt beside it)
 ├─ game\                   your copy of the game
-├─ recompiled\             000400000018F100.dll (the recompiled code), 000400000018F100.patched.dll (the frame rate functions) and the hints Zakuro adds while you play
+├─ recompiled\             000400000018F100.dll (the recompiled code) and the hints Zakuro adds while you play
 ├─ saves\                  save data
 ├─ states\                 save states (slots 1 to 9)
 ├─ cheats\                 your own cheats (000400000018F100.txt, Citra format)
@@ -191,17 +191,15 @@ Environment variables for troubleshooting:
 ```text
 kit\zakuro-local.patch     the kit's changes to Zakuro 0.2.33
 kit\recomplauncher.patch   on top of it: --prepare and the RecompLauncher support
-kit\3dsrecomp-local.patch  the change to 3dsrecomp (building the functions a patch takes in)
 kit\setup\                 the Windows setup's source (build_setup.sh)
 kit\linux\                 package.sh (AppImage and tarball)
 kit\test-prepare.py        checks --prepare with synthetic files, no game needed
 recomplauncher.json        the launcher's manifest
 ```
 
-Clone Zakuro at `0.2.33` into `zakuro` and 3dsrecomp at `730fbac3` into `3dsrecomp`, side by side. Then:
+Clone Zakuro at `0.2.33` into `zakuro`, beside `kit`. Then:
 
 ```bash
-git -C 3dsrecomp apply --whitespace=nowarn ../kit/3dsrecomp-local.patch
 git -C zakuro apply --whitespace=nowarn ../kit/zakuro-local.patch
 git -C zakuro apply --whitespace=nowarn ../kit/recomplauncher.patch
 cd zakuro
