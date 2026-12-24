@@ -1250,6 +1250,100 @@ index ece04b9..b239dad 100644
 +        HITS.lock().unwrap().take().map(|hits| hits.into_iter().collect()).unwrap_or_default()
 +    }
 +}
+diff --git a/crates/zakuro-gpu/shaders/depth_scale.comp b/crates/zakuro-gpu/shaders/depth_scale.comp
+new file mode 100644
+index 0000000..b47068c
+--- /dev/null
++++ b/crates/zakuro-gpu/shaders/depth_scale.comp
+@@ -0,0 +1,46 @@
++#version 450
++
++// a depth buffer scaled up or down between buffers, on a GPU that can't blit depth images
++// a buffer holds a word per depth and then a byte per stencil, rows bottom first
++// an invocation does 4 pixels, their depths and the word their stencils share
++layout(local_size_x = 64) in;
++
++layout(set = 0, binding = 0) readonly buffer Source { uint source[]; };
++layout(set = 0, binding = 1) buffer Target { uint target[]; };
++
++layout(push_constant) uniform Scale {
++    // the size at the console's res
++    uint width;
++    uint height;
++    uint n;
++    // up to n times the size, or down from it
++    uint up;
++    // the words the depths and the stencils start at in each buffer
++    uint source_depth;
++    uint source_stencil;
++    uint target_depth;
++    uint target_stencil;
++} scale;
++
++void main() {
++    uint wide = scale.up != 0u ? scale.width * scale.n : scale.width;
++    uint tall = scale.up != 0u ? scale.height * scale.n : scale.height;
++    // 2D so a big buffer stays inside a dispatch's 65535 groups a side
++    uint first = (gl_GlobalInvocationID.y * 65536u + gl_GlobalInvocationID.x) * 4u;
++    if (first >= wide * tall) {
++        return;
++    }
++    uint stencils = 0u;
++    for (uint k = 0u; k < 4u; k++) {
++        uint i = first + k;
++        uvec2 at = uvec2(i % wide, i / wide);
++        // up, the pixel this one is inside, down, the one at the middle of its square, like a nearest blit
++        uint from = scale.up != 0u
++            ? at.y / scale.n * scale.width + at.x / scale.n
++            : (at.y * scale.n + scale.n / 2u) * scale.width * scale.n + at.x * scale.n + scale.n / 2u;
++        target[scale.target_depth + i] = source[scale.source_depth + from];
++        uint stencil = (source[scale.source_stencil + (from >> 2)] >> ((from & 3u) * 8u)) & 0xFFu;
++        stencils |= stencil << (k * 8u);
++    }
++    target[scale.target_stencil + first / 4u] = stencils;
++}
+diff --git a/crates/zakuro-gpu/shaders/depth_scale.comp.spv b/crates/zakuro-gpu/shaders/depth_scale.comp.spv
+new file mode 100644
+index 0000000000000000000000000000000000000000..fab7721f680089c0d9e3fbfba760133c1a7baae3
+GIT binary patch
+literal 4852
+zcmaKwhjUa_6vn@72}qP8AT}b19gGbSMNn)3jf#T3;F5%7bxAN;zz!;+*n96?QN-RG
+zf>{0^+l-_0JMWzAHNNr9WcHo!^m5O;P%KOvAvLK*BlU~2XPgRZlGLJR`)%)7($O|p
+z?`oSl>qsO<t7wAAj8U`7l1h?RR;qn4W=k5YX2ZrwI!SoQ{)#H9AZc5ZR95L<de9>!
+zt*v%-V+VQ{NlQ8_H2^$8^Q^6Q)q4{R`@P-Op58ignI3)!C}^Tyy$X7S*&*h^{?!AW
+z-OIYVSDCpX9yvL0u-@I*S*<mA&64Vsfu8RAfAvN*ctd*R(SkkC1A2dxtJTN_`WQ(o
+zssn>{qeof|duq$tYyHbBwMBhv`a3K2YJcCNQ;lEN8Q9AL8_aAJb*7}NjbGFfNmYNp
+zSW=~)`KjP%pnqlfeOS^`%Z2>PM)PF(p;OeOhGhEB&=0FwCJ)V%)hd&J&N1?OqY<at
+zRkXU(mxW0$r@4G!^b(Bz1cnY6^AQ;R1lu*i&;c8pVDu7fLW0plussuu-hu5asa+-O
+z0euVlA)BQvE^?uE#6Uc}^PtazK6RVwb00K)5B}4`>`}|iUTLVV5nt4~VZUf~hL3G(
+zj<2u{o%;IO&a<?ar12_PJ*V1fl)X<>$!apiZA?+g>OoDYRjWo>?|A>eKlDaPCd*l!
+z>oj$Q#t;3%4}G5Q^lqLz`lDSIKk)fwkMK-TLAxh<lN=8_dwV`XAL@Q4sic`6J2l47
+zEa!m}Cp5b&;==E-P9s0Z-_y9}n*XMuIN5c~ApS0Nf6OlW7fDu6@W|_Ck9V?)L-W<@
+zv&Foj_lV0dW5fx~Y+*O@e9V1eC*}$}%ndYlo^>5C>_9Uosh#INe&k<qUgS&P-n2c?
+zi2r@>TjcYhpV6Q{k@R;G=XYL%;Q!>`hZ$<NJ}{?X)SbWCDqDQil!xB^u7aIua$r8$
+z3H%1lIZtWMK}sJqjAr+ye0FO}vsY7^-5NAKWxoc^FFQ7+`F5o=I}v(;$~Nm`{A_Xt
+z=J~v{zrZ)EZ1X<ecN*v5Hx;#q*W*u>j5pEFXjU8E!#4YYv&T6J+w1`FklDv&I6EQ3
+z&I8||vh{zm?+)<!Dq4-f{!qbUp(m}0&HZxxa^}H9A3D`1r|{1%qmRhaU+9RJ9Y{`T
+zy$<l*8}&L+GA!zKNK!9&2TMA_>&1K6KFn>iHzJnllHnmUBd1=6ONK|i+HB@!I5{wL
+zVB||I)C>P%lZzEOrGAf+3=e(iR3AGL<I$4&K$dxj#x^_aINxiWr;tD1@rd^X$uRa=
+z=*@FIY8ZO+?Oj^$b8(_%y5M1Jfn+$lka##>U}58A$*`bL@iQDWcN}sEd#6bz1HQ%2
+z!|9UQfya4RnDiH3yM33lI`jUQnylu?5ff*eym;q)^G<C$T!-IZRnpm#&T-rD7dxNd
+zi1%E{Y;5(|&XWuyf6gcLS(4eJ@4ScZ(qXkY-)%*GFW`PA8BVP19<b2Ag!@=RU+T5o
+z<o&r!G8ypDxqO(;6|S?<b(Tpc1HM>g`(9lsnJsw4!OjDV`CXoKCOaj=<4kr*hEZ#J
+z)|2!M-U>-;yuQ3+n?1=rAAjlma<>H!|5xRlN$$enkr$V3^uR-pi}3LM$iErDWB&Rj
+z(*=*1R(VY15_P>sGCXV#<ix~f9Xw*<zK<Sw^nA5sKH*Voz8_%BA2nl!s8htUHm5$<
+z@^7Rh&+Bqxxn43n^1MMZJ@Clk#vHwyB*P<zb&_G+Wg>_5lG%e7wr<I(^{tZO5yNd}
+zLxzXmhMX8~xBfJGv{5o$@TkijIX${lGCXW=%CUWyWO&4Mw`6+Yk>5SmLm4k@-J4_U
+zKFRQ?)%}uTX{{cR%pSbxH(1(l`W|!kpky<FEO!m)h~aUMf%{;{KOq?&^pk%6BbTQn
+zlK~GqFSs4<gQ54LWO&do`CTXMyeydv_yRTC{qa@5V{-q1AG)te#tXUE{Z5M<@sJxB
+zauL&89us%au(Me*Jm|MQrft5<-jNLBZWD2Cv3r$_7yjQ(;)Eaewo1ke`aQS5)9rsC
+z8OA+0=H(;FaPGnp$H$V{f)~1<N``YsCSUG_VBzaC$*`b5_isb^`9d-bKifT?FD281
+z7kXbw_PyKTGG9xEA&XzWg<#AZ-#YdSzoGxluy4}0l40Cc(C7OJhJJiM`EEwvwt3&U
+y`-jc%tu_sMyMG7cob0fivj01ZzWpGX9=x!#({qbH{+P@W^27&*9Cv^@YSKS3D1*5G
+
+literal 0
+HcmV?d00001
+
 diff --git a/crates/zakuro-gpu/src/backend/vulkan.rs b/crates/zakuro-gpu/src/backend/vulkan.rs
 index 2fac461..cedbfa0 100644
 --- a/crates/zakuro-gpu/src/backend/vulkan.rs
@@ -1619,10 +1713,326 @@ index 97e2f48..f8748c8 100644
      /// which start as the buffers were after the title's own draw,
      /// and a transfer turns the twin's picture upright beside the screen's
 diff --git a/crates/zakuro-gpu/src/raster/hardware.rs b/crates/zakuro-gpu/src/raster/hardware.rs
-index 617c3c5..c9cdb6b 100644
+index 617c3c5..8b8615d 100644
 --- a/crates/zakuro-gpu/src/raster/hardware.rs
 +++ b/crates/zakuro-gpu/src/raster/hardware.rs
-@@ -5937,6 +5937,12 @@ pub(crate) fn render_device(
+@@ -44,6 +44,7 @@ const FRAGMENT_SPIRV: &[u8] = include_bytes!("../../shaders/raster.frag.spv");
+ const FRAGMENT_DEPTH_SPIRV: &[u8] = include_bytes!("../../shaders/raster_depth.frag.spv");
+ const TRANSFER_SPIRV: &[u8] = include_bytes!("../../shaders/transfer.comp.spv");
+ const DEPTH_SPIRV: &[u8] = include_bytes!("../../shaders/depth.comp.spv");
++const DEPTH_SCALE_SPIRV: &[u8] = include_bytes!("../../shaders/depth_scale.comp.spv");
+ const UPRIGHT_SPIRV: &[u8] = include_bytes!("../../shaders/upright.comp.spv");
+ /// upright.comp built w/ TO_IMAGE, for a presenter sharing the device
+ const UPRIGHT_IMAGE_SPIRV: &[u8] = include_bytes!("../../shaders/upright_image.comp.spv");
+@@ -1625,6 +1626,11 @@ pub struct Hardware {
+     /// so there a depth buffer gets scaled on the CPU on its way to and from memory (that's rare),
+     /// and it has no image at the console's res
+     depth_blits: bool,
++    /// the pipeline depth buffers are scaled w/ where they can't be blitted, made the first time
++    depth_scale: Option<Compute>,
++    /// ZAKURO_DEPTH_GPU=0 goes back to scaling them on the CPU
++    depth_on_gpu: bool,
++    depth_times: DepthTimes,
+     timing: Option<Timing>,
+     barriers: u64,
+     /// was anything that writes memory recorded since the last barrier, w/o that another one adds nothing
+@@ -1738,7 +1744,7 @@ impl Hardware {
+             // ZAKURO_DEPTH_BLITS=0 scales depth buffers the other way anyway, to tell the two apart
+             let depth_blits = blits_into(depth_format) && std::env::var("ZAKURO_DEPTH_BLITS").map_or(true, |v| v != "0");
+             if !depth_blits {
+-                log::info!("the GPU can't blit depth buffers, they are scaled on the CPU on their way to and from memory");
++                log::info!("the GPU can't blit depth buffers, a shader scales them (ZAKURO_DEPTH_GPU=0 for the CPU)");
+             }
+             let timestamps = instance.get_physical_device_queue_family_properties(physical)[family as usize].timestamp_valid_bits > 0;
+             // the driver checks the data is for this GPU and ignores it if not
+@@ -1852,6 +1858,9 @@ impl Hardware {
+                 depth_format,
+                 blits,
+                 depth_blits,
++                depth_scale: None,
++                depth_on_gpu: std::env::var("ZAKURO_DEPTH_GPU").map_or(true, |v| v != "0"),
++                depth_times: DepthTimes::default(),
+                 // the queue has to count time for timestamps to mean anything
+                 timing: (std::env::var_os("ZAKURO_GPU_TIMES").is_some() && timestamps).then(|| Timing {
+                         period: properties.limits.timestamp_period as f64,
+@@ -2657,6 +2666,7 @@ impl Hardware {
+                 };
+             }
+             Kind::Depth(sample) => {
++                let started = std::time::Instant::now();
+                 let mut values = vec![0u32; pixels as usize];
+                 let mut stencil = vec![0u8; pixels as usize];
+                 for y in 0..height {
+@@ -2680,6 +2690,10 @@ impl Hardware {
+                 // a depth buffer w/ no image at the console's res goes straight to its scaled one,
+                 // scaled here like a blit up scales, thru a buffer of its own when that's more than the ring takes
+                 let n = if self.surfaces[index].native.is_some() { 1 } else { self.scale };
++                if n > 1 && self.depth_on_gpu {
++                    self.upload_depth_scaled(image, (width, height), n, &values, &stencil)?;
++                    self.depth_times.uploaded(started.elapsed());
++                } else {
+                 if n > 1 {
+                     values = scale_up(&values, width, height, n);
+                     stencil = scale_up(&stencil, width, height, n);
+@@ -2716,6 +2730,8 @@ impl Hardware {
+                 if let Some(staging) = staging {
+                     self.staged.push((self.batch, staging));
+                 }
++                self.depth_times.uploaded(started.elapsed());
++                }
+             }
+         }
+         if self.scale > 1 {
+@@ -5246,7 +5262,7 @@ impl Hardware {
+         let size = size.next_power_of_two();
+         // safe bc it's plain object creation on our device
+         unsafe {
+-            let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
++            let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST | vk::BufferUsageFlags::TRANSFER_SRC;
+             let buffer = self
+                 .device
+                 .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage).sharing_mode(vk::SharingMode::EXCLUSIVE), None)
+@@ -5474,7 +5490,10 @@ impl Hardware {
+         // one w/ no image at the console's res (a depth buffer on a GPU that can't blit them) comes back at its
+         // scaled size and gets scaled down here
+         let scale = self.scale;
+-        let factor = move |s: &Surface| if scale > 1 && s.native.is_none() && matches!(s.kind, Kind::Depth(_)) { scale } else { 1 };
++        let on_cpu = !self.depth_on_gpu;
++        let scaled = move |s: &Surface| scale > 1 && s.native.is_none() && matches!(s.kind, Kind::Depth(_));
++        let factor = move |s: &Surface| if on_cpu && scaled(s) { scale } else { 1 };
++        let has_depth = dirty.iter().any(|&i| matches!(self.surfaces[i].kind, Kind::Depth(_)));
+         let size_of = |s: &Surface| {
+             let pixels = (s.width * s.height * factor(s) * factor(s)) as u64;
+             match s.kind {
+@@ -5491,9 +5510,18 @@ impl Hardware {
+                     self.device.free_memory(old.memory, None);
+                 }
+             }
+-            self.readback = Some(self.buffer(total.next_power_of_two(), vk::BufferUsageFlags::TRANSFER_DST, true)?);
++            self.readback = Some(self.buffer(total.next_power_of_two(), vk::BufferUsageFlags::TRANSFER_DST | vk::BufferUsageFlags::STORAGE_BUFFER, true)?);
+         }
+ 
++        // the scaled depth buffers the shader brings down sit here first
++        let through: u64 = dirty
++            .iter()
++            .map(|&i| &self.surfaces[i])
++            .filter(|s| !on_cpu && scaled(s))
++            .map(|s| (s.width * s.height * scale * scale) as u64 * 5)
++            .sum();
++        let samples = if through > 0 { self.samples(through)? } else { vk::Buffer::null() };
++        let mut used = 0;
+         let mut offsets = Vec::with_capacity(dirty.len());
+         self.barrier();
+         if self.scale > 1 {
+@@ -5507,6 +5535,7 @@ impl Hardware {
+         for &i in &dirty {
+             let s = &self.surfaces[i];
+             let n = factor(s);
++            let size = size_of(s);
+             let extent = vk::Extent3D { width: s.width * n, height: s.height * n, depth: 1 };
+             let region = |at: u64, aspect: vk::ImageAspectFlags| {
+                 vk::BufferImageCopy::default()
+@@ -5523,11 +5552,31 @@ impl Hardware {
+                 ],
+             };
+             let image = s.native.as_ref().unwrap_or(&s.image).image;
+-            // safe bc we're recording, outside rendering, into a buffer big enough for every region
+-            self.unfenced = true;
+-            unsafe { self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::GENERAL, readback, &regions) };
++            let through = !on_cpu && scaled(s);
++            let (width, height) = (s.width, s.height);
++            if through {
++                let big = (width * height * scale * scale) as u64;
++                let extent = vk::Extent3D { width: width * scale, height: height * scale, depth: 1 };
++                let regions = [
++                    region(used, vk::ImageAspectFlags::DEPTH).image_extent(extent),
++                    region(used + big * 4, vk::ImageAspectFlags::STENCIL).image_extent(extent),
++                ];
++                // safe bc we're recording, outside rendering, into a buffer big enough for both aspects
++                self.unfenced = true;
++                unsafe { self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::GENERAL, samples, &regions) };
++                self.barrier();
++                let small = (width * height) as u64;
++                let from = (used / 4, used / 4 + big);
++                let to = (offset / 4, offset / 4 + small);
++                self.dispatch_depth_scale((samples, readback), (width, height), scale, false, from, to)?;
++                used += big * 5;
++            } else {
++                // safe bc we're recording, outside rendering, into a buffer big enough for every region
++                self.unfenced = true;
++                unsafe { self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::GENERAL, readback, &regions) };
++            }
+             offsets.push(offset);
+-            offset += size_of(s);
++            offset += size;
+         }
+         let to_host = [vk::MemoryBarrier2::default()
+             .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+@@ -5537,8 +5586,11 @@ impl Hardware {
+         // safe bc we're recording
+         unsafe { self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().memory_barriers(&to_host)) };
+ 
++        let started = std::time::Instant::now();
+         self.submit()?;
+         self.wait()?;
++        let waited = started.elapsed();
++        let started = std::time::Instant::now();
+         let Some(readback) = self.readback.as_ref() else { return Ok(()) };
+         if readback.incoherent {
+             let range = [vk::MappedMemoryRange::default().memory(readback.memory).offset(0).size(vk::WHOLE_SIZE)];
+@@ -5558,6 +5610,81 @@ impl Hardware {
+                 }
+             }
+         }
++        self.depth_times.ran(has_depth, waited, started.elapsed());
++        Ok(())
++    }
++
++    /// uploads a depth buffer at the console's res (a word and a byte per pixel) into an image n times its size,
++    /// a shader scaling it between buffers on the way
++    fn upload_depth_scaled(&mut self, image: vk::Image, (width, height): (u32, u32), n: u32, values: &[u32], stencil: &[u8]) -> Result<(), String> {
++        let small = (width * height) as u64;
++        let big = small * (n * n) as u64;
++        // b4 staging, growing it sends the batch off
++        let samples = self.samples(big * 5)?;
++        let at = self.stage(small * 5, 16)?;
++        let floats = self.depth_format == FLOAT_DEPTH_FORMAT;
++        let out = self.ring(at, small * 5);
++        let (words, bytes) = out.split_at_mut((small * 4) as usize);
++        for (word, &value) in words.as_chunks_mut::<4>().0.iter_mut().zip(values) {
++            *word = if floats { float_depth(value).to_bits() } else { value }.to_le_bytes();
++        }
++        bytes.copy_from_slice(stencil);
++        self.barrier();
++        let ring = self.ring.buffer;
++        self.dispatch_depth_scale((ring, samples), (width, height), n, true, (at / 4, at / 4 + small), (0, big))?;
++        let extent = vk::Extent3D { width: width * n, height: height * n, depth: 1 };
++        let region = |offset: u64, aspect: vk::ImageAspectFlags| {
++            vk::BufferImageCopy::default()
++                .buffer_offset(offset)
++                .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(aspect).layer_count(1))
++                .image_extent(extent)
++        };
++        let regions = [region(0, vk::ImageAspectFlags::DEPTH), region(big * 4, vk::ImageAspectFlags::STENCIL)];
++        // safe bc we're recording, outside rendering, the regions lie inside the buffer the shader just wrote
++        unsafe {
++            self.unfenced = true;
++            self.device.cmd_copy_buffer_to_image(self.commands, samples, image, vk::ImageLayout::GENERAL, &regions)
++        };
++        Ok(())
++    }
++
++    /// records the depth scaling shader, from and to being the words the depths and stencils start at,
++    /// w/ a barrier after it
++    fn dispatch_depth_scale(
++        &mut self,
++        (source, target): (vk::Buffer, vk::Buffer),
++        (width, height): (u32, u32),
++        n: u32,
++        up: bool,
++        from: (u64, u64),
++        to: (u64, u64),
++    ) -> Result<(), String> {
++        if self.depth_scale.is_none() {
++            let bindings = [vk::DescriptorType::STORAGE_BUFFER; 2];
++            self.depth_scale = Some(self.compute(DEPTH_SCALE_SPIRV, &bindings, 8 * 4)?);
++        }
++        let compute = self.depth_scale.as_ref().expect("made above");
++        let (layout, pipeline) = (compute.layout, compute.pipeline);
++        let infos = [source, target].map(|buffer| [vk::DescriptorBufferInfo::default().buffer(buffer).range(vk::WHOLE_SIZE)]);
++        let writes = [0, 1].map(|binding| {
++            vk::WriteDescriptorSet::default()
++                .dst_binding(binding as u32)
++                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
++                .buffer_info(&infos[binding])
++        });
++        let constants = [width, height, n, up as u32, from.0 as u32, from.1 as u32, to.0 as u32, to.1 as u32];
++        let constants: Vec<u8> = constants.iter().flat_map(|c| c.to_le_bytes()).collect();
++        let pixels = if up { width * height * n * n } else { width * height };
++        // safe bc we're recording, outside rendering, on buffers made for storage and big enough for what the constants say
++        unsafe {
++            self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
++            self.push.cmd_push_descriptor_set(self.commands, vk::PipelineBindPoint::COMPUTE, layout, 0, &writes);
++            self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
++            self.unfenced = true;
++            // 1024 groups of 64 a row, as the shader counts them
++            self.device.cmd_dispatch(self.commands, 1024, pixels.div_ceil(4 * 65536), 1);
++        }
++        self.barrier();
+         Ok(())
+     }
+ 
+@@ -5719,7 +5846,7 @@ impl Drop for Hardware {
+                 self.device.destroy_buffer(buffer.buffer, None);
+                 self.device.free_memory(buffer.memory, None);
+             }
+-            for compute in [&self.transfer, &self.depth, &self.upright, &self.upright_image].into_iter().flatten() {
++            for compute in [&self.transfer, &self.depth, &self.depth_scale, &self.upright, &self.upright_image].into_iter().flatten() {
+                 self.device.destroy_pipeline(compute.pipeline, None);
+                 self.device.destroy_pipeline_layout(compute.layout, None);
+                 self.device.destroy_descriptor_set_layout(compute.set_layout, None);
+@@ -5797,6 +5924,60 @@ fn logic_op(op: LogicOp) -> vk::LogicOp {
+     }
+ }
+ 
++/// time spent on depth buffers, logged every 5 s
++#[derive(Default)]
++struct DepthTimes {
++    since: Option<std::time::Instant>,
++    uploads: u32,
++    upload: std::time::Duration,
++    reads: u32,
++    wait: std::time::Duration,
++    convert: std::time::Duration,
++    other_reads: u32,
++    other_wait: std::time::Duration,
++}
++
++impl DepthTimes {
++    fn uploaded(&mut self, took: std::time::Duration) {
++        self.uploads += 1;
++        self.upload += took;
++        self.report();
++    }
++
++    fn ran(&mut self, depth: bool, wait: std::time::Duration, convert: std::time::Duration) {
++        if depth {
++            self.reads += 1;
++            self.wait += wait;
++            self.convert += convert;
++        } else {
++            self.other_reads += 1;
++            self.other_wait += wait;
++        }
++        self.report();
++    }
++
++    fn report(&mut self) {
++        let since = *self.since.get_or_insert_with(std::time::Instant::now);
++        if since.elapsed().as_secs() < 5 {
++            return;
++        }
++        let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
++        log::debug!(
++            target: "zakuro::depth",
++            "depth, last {:.1} s: {} uploads {:.0} ms; {} read-backs, {:.0} ms waiting, {:.0} ms converting; other read-backs: {}, {:.0} ms waiting",
++            since.elapsed().as_secs_f64(),
++            self.uploads,
++            ms(self.upload),
++            self.reads,
++            ms(self.wait),
++            ms(self.convert),
++            self.other_reads,
++            ms(self.other_wait),
++        );
++        *self = DepthTimes { since: Some(std::time::Instant::now()), ..DepthTimes::default() };
++    }
++}
++
+ /// texels, rows of width, at n times their size each way, each the square of them a nearest blit up makes of it
+ fn scale_up<T: Copy>(texels: &[T], width: u32, height: u32, n: u32) -> Vec<T> {
+     let (width, height, n) = (width as usize, height as usize, n as usize);
+@@ -5937,6 +6118,12 @@ pub(crate) fn render_device(
      if dynamic.logic_op {
          info = info.push_next(&mut logic_op_state);
      }

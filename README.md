@@ -168,6 +168,8 @@ Environment variables for troubleshooting:
 | `ZAKURO_TRACE_FRAMES=1` | Every 5 seconds, logs the pictures a second and the game's waits by caller |
 | `ZAKURO_TRACE_WATCH=<hex>,<hex>` | With the above, also logs every new value of those memory words |
 | `RUST_LOG=info` | The log's level of detail |
+| `ZAKURO_DEPTH_GPU=0` | On a GPU that can't resize depth buffers itself, resizes them on the CPU as before instead of with a shader |
+| `RUST_LOG=info,zakuro::depth=debug` | Every 5 seconds, logs the time spent on depth buffers |
 
 ## Building from source
 
@@ -208,6 +210,7 @@ The Windows setup needs mingw-w64 (`x86_64-w64-mingw32-gcc` and `windres`) or LL
 | Controllers | Switch Pro through SDL3; other controllers through gilrs / Windows.Gaming.Input, presses read from the controller's state |
 | Textures | Dumping while playing; custom textures on or off without restarting |
 | Tracing | The `ZAKURO_TRACE_FRAMES` / `ZAKURO_TRACE_WATCH` frame pacing tracer |
+| Depth buffers | On a GPU that can't blit them (the AMD card it was found on), a compute shader resizes them instead of the CPU, so higher internal resolutions keep their speed |
 | Dragon Quest VIII | The frame rate code (`crates/zakuro-core/src/dq8.rs`), the Frame rate and CPU clock settings, the right stick on the D-pad |
 
 </details>
