@@ -133,6 +133,7 @@ jobs:
     timeout-minutes: 60
     env:
       TARGET: x86_64-pc-windows-gnu
+      RUST_VERSION: '1.100.1'
       SDL_VERSION: '3.4.16'
       SDL_ARCHIVE_SHA256: 9828bb735cf8a007bcf0ac5aa9f01f3fcb54b7ca67c932e775c905c5d5053a60
     steps:
@@ -158,8 +159,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y g++-mingw-w64-x86-64
-          rustup update stable
-          rustup target add --toolchain stable "$TARGET"
+          # pinned: the program built by 1.101.0 crashes as it starts (access violation)
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TARGET"
 
       - name: Build the portable game
         env:
@@ -171,7 +172,7 @@ jobs:
           git -C "$RUNNER_TEMP/zakuro" apply --whitespace=nowarn "$GITHUB_WORKSPACE/kit/recomplauncher.patch"
           cd "$RUNNER_TEMP/zakuro"
           RUSTFLAGS='-C link-self-contained=no' CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true \
-            ZAKURO_KIT_VERSION="${VERSION#v}" cargo +stable build --locked --release --target "$TARGET" -p zakuro-game
+            ZAKURO_KIT_VERSION="${VERSION#v}" cargo +"$RUST_VERSION" build --locked --release --target "$TARGET" -p zakuro-game
 
       - name: Build the setup
         env:
