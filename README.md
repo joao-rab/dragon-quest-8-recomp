@@ -4,7 +4,7 @@
 
 > **AI disclosure** — This kit was developed with the help of artificial intelligence (AI).
 
-Build a native Windows or Linux version of *Dragon Quest VIII: Journey of the Cursed King* from your own Nintendo 3DS copy. The game's ARM code is recompiled to C by [3dsrecomp](https://github.com/fearkov/3dsrecomp) and compiled on your PC. [Zakuro](https://github.com/fearkov/zakuro) runs it with its own kernel, services, GPU and sound. This kit targets the **USA release (`000400000018F100`, without updates)** and runs it at 30, 60, 90 or 120 frames a second at the game's own speed, with code built into the kit. The kit contains no game code or data.
+Build a native Windows or Linux version of *Dragon Quest VIII: Journey of the Cursed King* from your own Nintendo 3DS copy. The game's ARM code is recompiled to C by [3dsrecomp](https://github.com/fearkov/3dsrecomp) and compiled on your PC. [Zakuro](https://github.com/fearkov/zakuro) runs it with its own kernel, services, GPU and sound. This kit targets the **USA (`000400000018F100`) and European (`000400000018F200`) releases, without updates**, and runs it at 30, 60, 90 or 120 frames a second at the game's own speed, with code built into the kit. The kit contains no game code or data.
 
 [Requirements](#requirements) · [Installing](#installing) · [RecompLauncher](#recomplauncher) · [Linux](#linux-x86-64) · [Install folder](#the-install-folder) · [Frame rate](#frame-rate) · [Shortcuts](#shortcuts) · [Controls](#controls) · [Fast forward](#fast-forward) · [Textures](#textures) · [Cheats](#cheats) · [Saves and save states](#saves-and-save-states) · [Command line](#command-line) · [Building](#building-from-source) · [Credits](#credits)
 
@@ -18,7 +18,9 @@ Build a native Windows or Linux version of *Dragon Quest VIII: Journey of the Cu
 | C compiler | Optional. With none picked, gcc or clang on your PC is used; with neither, Zig (about 100 MB) is downloaded for that build only and checked against its SHA-256. |
 | Disk space | About 1 GB free for the build, plus space for the game |
 
-**You do not need to install a compiler.** Only the USA copy is accepted.
+**You do not need to install a compiler.** Only the USA and European copies are accepted. A decrypted dump whose header still says encrypted (some tools leave it so) is accepted too: the header is corrected in the copy the game keeps, and your file is not changed. A truly encrypted dump is refused.
+
+**European copy:** the game's executable is the same as the USA one, so every frame rate works on it too. Its files are named after its own title id (`000400000018F200` wherever this page shows `000400000018F100`). Install it in a folder of its own, apart from a USA install. It has English, French, German, Spanish and Italian; pick one in **Settings > System > Language** and restart the game.
 
 ## Installing
 
@@ -43,7 +45,7 @@ The frame rate code changes 18 of the game's functions in memory, so the recompi
 
 ## RecompLauncher
 
-The release is ready for [RecompLauncher](https://recomplauncher.com): add the extracted Windows ZIP or Linux folder and use **Easy Setup**, which asks for your decrypted USA copy and prepares the game in the launcher's data folder. `recomplauncher.json` describes it, with the frame rate, VSync, layout, fullscreen, resolution and volume settings. Under the launcher the in-game recompile is off: rebuild from the launcher.
+The release is ready for [RecompLauncher](https://recomplauncher.com): add the extracted Windows ZIP or Linux folder and use **Easy Setup**, which asks for your decrypted USA or European copy and prepares the game in the launcher's data folder. `recomplauncher.json` describes it, with the frame rate, VSync, layout, fullscreen, resolution and volume settings. Under the launcher the in-game recompile is off: rebuild from the launcher.
 
 Without a launcher or a window: `DragonQuestVIII --prepare --game=PATH` (on Windows, the output shows when piped or redirected).
 

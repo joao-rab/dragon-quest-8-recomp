@@ -1,7 +1,7 @@
 /* DragonQuestVIII-Setup.exe: installs a playable Dragon Quest VIII - Journey of the Cursed King folder from the player's own copy.
  * It travels in the Windows ZIP beside DragonQuestVIII.exe (the same program RecompLauncher uses). The window is the
  * Tales of Hearts R kit's setup design (design.h, languages.h); the steps run here, on a thread:
- *   1. checks the ROM (a 3DS title, decrypted, the USA copy) and the compiler picked, if any
+ *   1. checks the ROM (a 3DS title, decrypted, the USA or European copy) and the compiler picked, if any
  *   2. copies the program and its files from beside the setup into the install folder
  *   3. runs <install>\DragonQuestVIII.exe --prepare --game=<ROM>: it keeps the copy as game\game.3ds and recompiles it
  *      (with the compiler picked, else gcc/clang on PATH, else Zig downloaded into its scratch folder and deleted after)
@@ -39,11 +39,12 @@
 #define WM_APP_STEP (WM_APP + 3)
 #define STEPS 5
 #define TITLE_ID 0x000400000018F100ull   /* Dragon Quest VIII - Journey of the Cursed King, USA (CTR-P-BQ8E) */
+#define TITLE_ID_EUR 0x000400000018F200ull   /* the European copy (CTR-P-BQ8P), with the same executable */
 enum { F_ROM, F_CC, F_DEST, NF };
 enum { ID_EDIT=100, ID_BROWSE=120, ID_START=200, ID_OPEN, ID_KEEP, ID_LANG, ID_COPY, ID_LOG };
 #include "languages.h"
 #define GAME L"Dragon Quest VIII - Journey of the Cursed King"
-#define REGION L"USA"
+#define REGION L"USA / EUR"
 #define ACCENT RGB(140,74,38)
 #define BRIGHT RGB(242,178,92)
 static HINSTANCE hinst;
@@ -212,9 +213,10 @@ static DWORD WINAPI worker(LPVOID arg) {
 	/* 1 */
 	step(0);
 	if (!read_rom(a_rom, &id, &decrypted)) { post(L"ERROR: %ls is not a 3DS game (no NCSD / NCCH header)\n", a_rom); goto end; }
-	if (!decrypted) { post(L"ERROR: this copy is encrypted. The setup needs a decrypted one (GodMode9's \"Decrypt\", or a tool such as 3dstool / Batch CIA 3DS Decryptor).\n"); goto end; }
+	/* (a decrypted game can carry a header that says encrypted: --prepare looks at the contents and decides) */
+	if (!decrypted) post(L"  the header says encrypted: the program will check whether the contents are already decrypted\n");
 	post(L"  title %016llX\n", id);
-	if (id != TITLE_ID) { post(L"ERROR: this is not the USA copy of %ls (title %016llX). This kit needs the one with title %016llX.\n", GAME, id, TITLE_ID); goto end; }
+	if (id != TITLE_ID && id != TITLE_ID_EUR) { post(L"ERROR: this is not the USA or European copy of %ls (title %016llX). This kit needs title %016llX or %016llX.\n", GAME, id, TITLE_ID, TITLE_ID_EUR); goto end; }
 	if (*a_cc && !exists(a_cc)) { post(L"ERROR: compiler not found: %ls\n", a_cc); goto end; }
 	if (*a_cc) post(L"  compiler: %ls\n", a_cc); else post(L"  compiler: gcc or clang on this PC, else Zig (downloaded for this build only, about 100 MB)\n");
 	for (int i = 0; PROGRAM_FILES[i]; i++) {

@@ -201,11 +201,11 @@ index 2dba0a4..71a4d1e 100644
          let (at, file) = spec.split_once(':')?;
 diff --git a/crates/zakuro-core/src/dq8.rs b/crates/zakuro-core/src/dq8.rs
 new file mode 100644
-index 0000000..676db01
+index 0000000..0bed76c
 --- /dev/null
 +++ b/crates/zakuro-core/src/dq8.rs
-@@ -0,0 +1,364 @@
-+//! local: Dragon Quest VIII (USA, 000400000018F100) at 60, 75, 90 or 120 frames a second, the frame rate setting's code.
+@@ -0,0 +1,366 @@
++//! local: Dragon Quest VIII (USA, 000400000018F100; Europe, 000400000018F200) at 60, 75, 90 or 120 frames a second, the frame rate setting's code.
 +//! The field: the game waits one refresh a picture (the screens refresh at the rate, see crate::set_refresh_hz) and its
 +//! per-picture steps are scaled by 30 / rate: movement, the animation timelines, acceleration (0.24 (1 - 0.775^k) / 0.225),
 +//! damping (d^k, a chain of square roots), the turn limit (20 k degrees) and the play time clock (one tick in rate / 30).
@@ -224,6 +224,8 @@ index 0000000..676db01
 +use std::sync::atomic::{AtomicU32, Ordering};
 +
 +pub const TITLE: u64 = 0x0004_0000_0018_F100;
++/// the European copy (CTR-P-BQ8P): its .code is byte for byte the USA one's, so the same words apply
++pub const TITLE_EUR: u64 = 0x0004_0000_0018_F200;
 +/// the frame rates there's code for, besides the game's own 30
 +pub const RATES: [u32; 4] = [60, 75, 90, 120];
 +/// its name among the cheats, which the cheats window leaves out (Settings > Display has the frame rate)
@@ -457,7 +459,7 @@ index 0000000..676db01
 +
 +/// is there frame rate code for this game
 +pub fn supports(program_id: u64) -> bool {
-+    program_id == TITLE
++    program_id == TITLE || program_id == TITLE_EUR
 +}
 +
 +impl crate::System {

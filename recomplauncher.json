@@ -7,7 +7,7 @@
     {
       "id": "game",
       "role": "game",
-      "label": "Your decrypted USA 3DS copy (.3ds, .cci, .cxi or .cia)",
+      "label": "Your decrypted USA or European 3DS copy (.3ds, .cci, .cxi or .cia)",
       "formats": [
         {
           "type": "file",
@@ -21,7 +21,8 @@
       ],
       "check": {
         "ids": [
-          "000400000018F100"
+          "000400000018F100",
+          "000400000018F200"
         ]
       }
     }
@@ -274,7 +275,7 @@
     }
   ],
   "exit_codes": {
-    "2": "Set up your decrypted USA copy from the game's page."
+    "2": "Set up your decrypted USA or European copy from the game's page."
   },
   "system": {
     "windows": {

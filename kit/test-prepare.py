@@ -1,5 +1,6 @@
 """Exercise the portable setup without starting the game or using any game data."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -47,13 +48,31 @@ with tempfile.TemporaryDirectory(prefix="dragon quest ") as temporary:
     wrong = root / "wrong title.cxi"
     encrypted = root / "encrypted.cxi"
     valid = root / "USA copy.cxi"
-    fixture(wrong, 0x000400000018F200, True)
+    fixture(wrong, 0x000400000018F300, True)
     fixture(encrypted, 0x000400000018F100, False)
     fixture(valid, 0x000400000018F100, True)
     for path in (wrong, encrypted):
         result = prepare(f"--game={path}")
         assert result.returncode and "wrong-input game" in result.stderr
         assert not (data / "prepared-version").exists()
+
+    # the European copy is accepted too, and its library takes its own title id
+    europe = root / "Europe copy.cxi"
+    fixture(europe, 0x000400000018F200, True)
+    assert prepare(f"--game={europe}").returncode == 0
+    assert (data / ("recompiled/000400000018F200.dll" if os.name == "nt" else "recompiled/000400000018F200.so")).is_file()
+
+    # a decrypted game under a header that says encrypted: taken, corrected in the kept copy only
+    labelled = root / "labelled.cxi"
+    fixture(labelled, 0x000400000018F200, False)
+    rom = bytearray(labelled.read_bytes())
+    rom[0x7E0:0x800] = hashlib.sha256(rom[0x800:0x804]).digest()
+    labelled.write_bytes(rom)
+    for _ in range(2):
+        assert prepare(f"--game={labelled}").returncode == 0
+        kept = (data / "game/game.3ds").read_bytes()
+        assert kept[0x18B] == 0 and kept[0x18F] == 4
+        assert labelled.read_bytes() == rom
 
     stale = data / "cache/prepare/interrupted"
     stale.parent.mkdir(parents=True)

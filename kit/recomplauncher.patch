@@ -1,42 +1,138 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index 6727e77..d9cea6c 100644
+index 6727e77..4529d5c 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -4732,6 +4732,7 @@ dependencies = [
+@@ -4732,6 +4732,8 @@ dependencies = [
  name = "zakuro-game"
  version = "0.1.0"
  dependencies = [
 + "recomp3ds",
++ "sha2",
   "zakuro",
  ]
  
 diff --git a/crates/game/Cargo.toml b/crates/game/Cargo.toml
-index d1ec68d..ebf48ad 100644
+index d1ec68d..97807c6 100644
 --- a/crates/game/Cargo.toml
 +++ b/crates/game/Cargo.toml
-@@ -10,4 +10,5 @@ name = "LaytonMiracleMask"
+@@ -10,4 +10,6 @@ name = "LaytonMiracleMask"
  path = "src/main.rs"
  
  [dependencies]
 +recomp3ds = { git = "https://github.com/fearkov/3dsrecomp" }
  zakuro = { path = "../zakuro" }
++sha2 = "0.10"
+diff --git a/crates/game/src/header.rs b/crates/game/src/header.rs
+new file mode 100644
+index 0000000..720eb0c
+--- /dev/null
++++ b/crates/game/src/header.rs
+@@ -0,0 +1,69 @@
++//! Some dumps carry a decrypted game under a header that still says encrypted (no NoCrypto flag, a newer key named).
++//! Emulators and the recompiler refuse them. When the contents prove readable, the copy kept by the program gets the
++//! two header bytes corrected; the player's file is never written.
++
++use std::fs::{File, OpenOptions};
++use std::io::{self, Read, Seek, SeekFrom, Write};
++use std::path::Path;
++
++use sha2::{Digest, Sha256};
++
++const UNIT: u64 = 0x200;
++
++fn read_at(file: &mut File, offset: u64, len: usize) -> io::Result<Vec<u8>> {
++    let mut bytes = vec![0; len];
++    file.seek(SeekFrom::Start(offset))?;
++    file.read_exact(&mut bytes)?;
++    Ok(bytes)
++}
++
++fn word(bytes: &[u8], at: usize) -> u32 {
++    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
++}
++
++/// a decrypted game under an "encrypted" header: where its NCCH starts, and its title id.
++/// None for a copy that says it is decrypted, for a truly encrypted one, and for anything else.
++pub fn mislabelled(path: &Path) -> Option<(u64, String)> {
++    let mut file = File::open(path).ok()?;
++    let start = read_at(&mut file, 0, 0x200).ok()?;
++    let ncch = match &start[0x100..0x104] {
++        b"NCSD" => word(&start, 0x120) as u64 * UNIT,
++        b"NCCH" => 0,
++        _ => return None,
++    };
++    let header = read_at(&mut file, ncch, 0x200).ok()?;
++    if &header[0x100..0x104] != b"NCCH" || header[0x18F] & 0x04 != 0 {
++        return None;
++    }
++    // the proof: .code matches the hash the ExeFS keeps of its decrypted bytes
++    let exefs = ncch + word(&header, 0x1A0) as u64 * UNIT;
++    let table = read_at(&mut file, exefs, 0x200).ok()?;
++    let index = (0..10).find(|i| table[i * 16..i * 16 + 8] == *b".code\0\0\0")?;
++    let (offset, size) = (word(&table, index * 16 + 8) as u64, word(&table, index * 16 + 12) as usize);
++    if size == 0 || size > 64 << 20 {
++        return None;
++    }
++    let code = read_at(&mut file, exefs + 0x200 + offset, size).ok()?;
++    if Sha256::digest(&code)[..] != table[0x200 - (index + 1) * 32..0x200 - index * 32] {
++        return None;
++    }
++    // and the RomFS, which can be encrypted on its own, starts as one
++    if word(&header, 0x1B4) != 0 && header[0x18F] & 0x02 == 0 {
++        let romfs = ncch + word(&header, 0x1B0) as u64 * UNIT;
++        if read_at(&mut file, romfs, 4).ok()? != b"IVFC" {
++            return None;
++        }
++    }
++    Some((ncch, format!("{:016X}", u64::from_le_bytes(header[0x118..0x120].try_into().unwrap()))))
++}
++
++/// marks the NCCH at `ncch` as not encrypted, the way decryption tools leave it
++pub fn mark_decrypted(path: &Path, ncch: u64) -> io::Result<()> {
++    let mut file = OpenOptions::new().read(true).write(true).open(path)?;
++    let flags = read_at(&mut file, ncch + 0x188, 8)?;
++    for (at, value) in [(3, 0), (7, (flags[7] & !0x21) | 0x04)] {
++        file.seek(SeekFrom::Start(ncch + 0x188 + at))?;
++        file.write_all(&[value])?;
++    }
++    file.sync_all()
++}
 diff --git a/crates/game/src/main.rs b/crates/game/src/main.rs
-index 86632e0..1cfb9fe 100644
+index 86632e0..5f5099c 100644
 --- a/crates/game/src/main.rs
 +++ b/crates/game/src/main.rs
-@@ -12,8 +12,11 @@
+@@ -12,8 +12,12 @@
  //! Arguments given to it are passed on to Zakuro after these (--fullscreen, --interpreter ...).
  #![windows_subsystem = "windows"]
  
 +use std::ffi::OsStr;
  use std::path::{Path, PathBuf};
  
++mod header;
 +mod prepare;
 +
  // (the game is chosen when building: ZAKURO_GAME_TITLE and ZAKURO_GAME_NAME, the Miracle Mask w/o them)
  const TITLE: &str = match option_env!("ZAKURO_GAME_TITLE") {
      Some(title) => title,
-@@ -46,6 +49,10 @@ fn first(dir: &Path, ext: &str) -> Option<PathBuf> {
+@@ -38,6 +42,17 @@ const FPS_CREDIT: &str = match option_env!("ZAKURO_FPS_CREDIT") {
+     None => "reshiban",
+ };
+ 
++/// is this a copy the program was built for: its title, and for Dragon Quest VIII the European one too
++/// (same executable as the USA copy, only the title id and the data differ)
++fn accepts(id: &str) -> bool {
++    id == TITLE || (TITLE == "000400000018F100" && id == "000400000018F200")
++}
++
++/// the title id of a copy, if it can be read
++fn title_of(path: &Path) -> Option<String> {
++    recomp3ds::rom::Title::load(path).ok().map(|title| format!("{:016X}", title.program_id()))
++}
++
+ fn first(dir: &Path, ext: &str) -> Option<PathBuf> {
+     let mut found: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.filter_map(|entry| entry.ok().map(|entry| entry.path()))
+         .filter(|path| path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(ext))).collect();
+@@ -46,6 +61,10 @@ fn first(dir: &Path, ext: &str) -> Option<PathBuf> {
  }
  
  fn rom(dir: &Path) -> Option<PathBuf> {
@@ -47,7 +143,7 @@ index 86632e0..1cfb9fe 100644
      let mut found: Vec<PathBuf> = std::fs::read_dir(dir.join("game")).ok()?
          .filter_map(|entry| entry.ok().map(|entry| entry.path()))
          .filter(|path| path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["cci", "3ds", "cxi", "cia"].contains(&e.to_ascii_lowercase().as_str())))
-@@ -56,19 +63,59 @@ fn rom(dir: &Path) -> Option<PathBuf> {
+@@ -56,19 +75,59 @@ fn rom(dir: &Path) -> Option<PathBuf> {
  
  fn main() {
      let exe = std::env::current_exe().expect("where the program is");
@@ -112,14 +208,12 @@ index 86632e0..1cfb9fe 100644
          }
          std::env::set_var("ZAKURO_GAME_LAYOUT", "1");
          std::env::set_var("ZAKURO_WINDOW_TITLE", NAME);
-@@ -76,21 +123,54 @@ fn main() {
+@@ -76,21 +135,53 @@ fn main() {
          std::env::set_var("ZAKURO_PROJECT_URL", PROJECT);
          std::env::set_var("ZAKURO_FPS_CREDIT", FPS_CREDIT);
      }
 -    let Some(rom) = rom(&dir) else {
 -        message(&format!("No game in {}.\n\nPut your decrypted copy (.cci or .3ds) there, or run the setup (the installer on Linux) again.", dir.join("game").display()));
-+    let selected_title = copy.as_ref().and_then(|path| recomp3ds::rom::Title::load(path).ok())
-+        .map(|title| format!("{:016X}", title.program_id()));
 +    let explicit = copy.is_some();
 +    let Some(rom) = copy.or_else(|| rom(&dir)) else {
 +        let under_launcher = std::env::var_os("RECOMPLAUNCHER").as_deref() == Some(OsStr::new("1"));
@@ -144,6 +238,7 @@ index 86632e0..1cfb9fe 100644
 +    for sub in ["game", "recompiled", "saves", "textures", "cheats", "states", "logs", "data"] {
 +        let _ = std::fs::create_dir_all(dir.join(sub));
 +    }
++    let selected_title = title_of(&rom);
      let mut args = vec![rom.to_string_lossy().into_owned(), "--data".into(), dir.to_string_lossy().into_owned()];
      // (the setup names it after the copy's title id; another region's copy has its own)
      // (dll on Windows, so on Linux)
@@ -174,10 +269,10 @@ index 86632e0..1cfb9fe 100644
  }
 diff --git a/crates/game/src/prepare.rs b/crates/game/src/prepare.rs
 new file mode 100644
-index 0000000..ca3a7dc
+index 0000000..bf7ab79
 --- /dev/null
 +++ b/crates/game/src/prepare.rs
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,242 @@
 +//! Windowless Easy Setup. The same portable program prepares and plays the game.
 +
 +use std::fs::{self, File, OpenOptions};
@@ -189,8 +284,6 @@ index 0000000..ca3a7dc
 +use recomp3ds::compile::Compiler;
 +use recomp3ds::rom::Title;
 +
-+use crate::TITLE;
-+
 +// Bump this when the recompiler or the data it builds changes.
 +const BUILD_VERSION: &str = "1";
 +
@@ -200,7 +293,6 @@ index 0000000..ca3a7dc
 +    let stamp = data.join("prepared-version");
 +    let cache = data.join("cache");
 +    let work = cache.join("prepare");
-+    let lib = data.join("recompiled").join(format!("{TITLE}.{}", std::env::consts::DLL_EXTENSION));
 +    fs::create_dir_all(&cache).map_err(fs_error)?;
 +    let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
 +        .open(cache.join("prepare.lock")).map_err(fs_error)?;
@@ -208,26 +300,39 @@ index 0000000..ca3a7dc
 +    // RecompLauncher can kill the entire process tree, so a cancelled run may leave scratch files.
 +    remove_work(&work).map_err(|err| format!("Could not clean previous build files: {err}"))?;
 +    println!("progress 0.02 Checking the game copy");
-+    let source = input.unwrap_or(&kept);
++    let mut source = input.unwrap_or(&kept);
++    // A decrypted game whose header says encrypted: work on a copy with the header corrected.
++    let staged_rom = work.join("game.3ds");
++    if let Some((ncch, id)) = crate::header::mislabelled(source).filter(|(_, id)| crate::accepts(id)) {
++        println!("The header of this copy says encrypted, but {id} is already decrypted: correcting the header in the kept copy");
++        fs::create_dir_all(&work).map_err(fs_error)?;
++        fs::copy(source, &staged_rom).map_err(fs_error)?;
++        crate::header::mark_decrypted(&staged_rom, ncch).map_err(fs_error)?;
++        source = &staged_rom;
++    }
 +    let check = |path: &Path| {
 +        let title = Title::load(path).map_err(|err| format!("Choose a readable, decrypted 3DS copy. {err}"))?;
-+        if format!("{:016X}", title.program_id()) != TITLE {
-+            return Err("Choose the USA edition of Dragon Quest VIII: Journey of the Cursed King.".to_owned());
++        let id = format!("{:016X}", title.program_id());
++        if !crate::accepts(&id) {
++            return Err("Choose the USA or European edition of Dragon Quest VIII: Journey of the Cursed King.".to_owned());
 +        }
-+        Ok(())
++        Ok(id)
 +    };
-+    check(source).map_err(|err| {
++    let id = check(source).map_err(|err| {
 +        if input.is_some() { format!("wrong-input game {err}") } else { err }
 +    })?;
++    // (the library and the hints are named after the copy's own title id)
++    let lib = data.join("recompiled").join(format!("{id}.{}", std::env::consts::DLL_EXTENSION));
 +
 +    let same_copy = source == kept || kept.is_file() && same_file_contents(source, &kept).unwrap_or(false);
 +    if same_copy && lib.is_file() && fs::read_to_string(&stamp).as_deref().ok() == Some(BUILD_VERSION) {
++        remove_work(&work).map_err(fs_error)?;
 +        println!("progress 1 Already built");
 +        return Ok(());
 +    }
 +
 +    fs::create_dir_all(work.join("data/3dsrecomp")).map_err(fs_error)?;
-+    let hints = data.join("recompiled").join(format!("{TITLE}.hints"));
++    let hints = data.join("recompiled").join(format!("{id}.hints"));
 +    if hints.is_file() && same_copy {
 +        fs::copy(&hints, work.join("data/3dsrecomp").join(hints.file_name().unwrap())).map_err(fs_error)?;
 +    }
@@ -273,12 +378,14 @@ index 0000000..ca3a7dc
 +            }
 +        },
 +    };
-+    let staged_rom = work.join("game.3ds");
 +    let rom = if same_copy {
 +        &kept
 +    } else {
 +        println!("progress 0.05 Keeping a copy for future updates");
-+        fs::copy(source, &staged_rom).map_err(fs_error)?;
++        // (a corrected copy is staged already)
++        if source != staged_rom {
++            fs::copy(source, &staged_rom).map_err(fs_error)?;
++        }
 +        &staged_rom
 +    };
 +    println!("progress 0.1 Analyzing the game");
@@ -300,7 +407,7 @@ index 0000000..ca3a7dc
 +    }
 +    fs::rename(built, &lib).map_err(fs_error)?;
 +    if !same_copy {
-+        fs::rename(staged_rom, kept).map_err(fs_error)?;
++        fs::rename(&staged_rom, &kept).map_err(fs_error)?;
 +        if hints.exists() {
 +            fs::remove_file(hints).map_err(fs_error)?;
 +        }
