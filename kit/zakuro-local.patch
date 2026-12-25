@@ -1653,7 +1653,7 @@ index d454dc0..7f03bbd 100644
      fn a_pack_in_its_own_folders_finds_its_pack_json() {
          let dir = std::env::temp_dir().join(format!("zakuro-pack-nested-{}", std::process::id()));
 diff --git a/crates/zakuro-gpu/src/raster.rs b/crates/zakuro-gpu/src/raster.rs
-index 97e2f48..f8748c8 100644
+index 97e2f48..b04a000 100644
 --- a/crates/zakuro-gpu/src/raster.rs
 +++ b/crates/zakuro-gpu/src/raster.rs
 @@ -1607,6 +1607,11 @@ impl TextureCache {
@@ -1668,7 +1668,79 @@ index 97e2f48..f8748c8 100644
      /// drops every texture, memory having been put back like a save state had it
      pub fn forget(&mut self) {
          self.entries.clear();
-@@ -6581,6 +6586,43 @@ mod tests {
+@@ -4767,6 +4772,71 @@ mod tests {
+         }
+     }
+ 
++    /// two depth buffers over one address w/ different heights (Dragon Quest VIII draws its glow that way) pass their
++    /// rows to each other on the GPU, and memory, pictures and reads come out as when they go thru memory
++    #[cfg(feature = "vulkan")]
++    #[test]
++    fn depth_buffers_over_one_memory_share_it_on_the_gpu() {
++        const TALL_COLOR: u32 = 0x5000;
++        // depth 0.5 at clip z -0.5, apart from the 0 memory starts with
++        let target_registers = || {
++            let mut registers = target_registers();
++            registers[REG_DEPTHMAP_ENABLE] = 1;
++            registers[REG_VIEWPORT_DEPTH_RANGE] = float24(-1.0);
++            registers[REG_VIEWPORT_DEPTH_NEAR] = float24(0.0);
++            registers
++        };
++        // writes depth, w/ no test
++        let mut short = target_registers();
++        short[REG_DEPTH_COLOR_MASK] |= 1 << 12;
++        // 8 by 16 over the same depth, drawing where its depth equals what's there
++        let mut tall = target_registers();
++        tall[REG_COLOR_BUFFER_ADDRESS] = TALL_COLOR >> 3;
++        tall[REG_FRAMEBUFFER_DIMENSIONS] = 8 | (15 << 12) | 1 << 24;
++        tall[REG_VIEWPORT_HEIGHT] = float24(8.0);
++        tall[REG_DEPTH_COLOR_MASK] |= 1 | (2 << 4);
++        // and the short one testing the same way
++        let mut again = target_registers();
++        again[REG_DEPTH_COLOR_MASK] |= 1 | (2 << 4);
++
++        let mut outputs = Vec::new();
++        for share in [false, true] {
++            let Ok(mut hardware) = hardware::Hardware::new() else { return };
++            hardware.depth_share = share;
++            let mut memory = ConsoleMemory::default();
++            let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
++            let mut held = Vec::new();
++            let mut keep = |memory: &mut ConsoleMemory| {
++                let mut bytes = vec![0u8; 0x6000];
++                memory.read(0, &mut bytes);
++                held.push(bytes);
++            };
++            for z in [-0.5, -0.25] {
++                rasterize_shaded(&short, &mut memory, &mut resources, &cover(z, RED));
++                rasterize_shaded(&tall, &mut memory, &mut resources, &cover(z, GREEN));
++                // back again, the rows return
++                rasterize_shaded(&again, &mut memory, &mut resources, &cover(z, BLUE));
++                // the CPU reading the depth gets it from whichever holds it
++                resources.hardware.as_mut().unwrap().sync_depth(&mut memory, DEPTH, 8 * 16 * 4).unwrap();
++                resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
++                keep(&mut memory);
++                // handed over, written back by the taker, then used by the giver, which takes memory again
++                rasterize_shaded(&short, &mut memory, &mut resources, &cover(z, RED));
++                rasterize_shaded(&tall, &mut memory, &mut resources, &cover(z, GREEN));
++                resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
++                rasterize_shaded(&again, &mut memory, &mut resources, &cover(z, BLUE));
++                resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
++                keep(&mut memory);
++            }
++            let green = held[0][TALL_COLOR as usize..][..8 * 16 * 4].chunks(4).filter(|pixel| *pixel != [0; 4]).count();
++            assert_eq!(green, 64, "the tall buffer's test passes over the 8 rows drawn, share {share}");
++            outputs.push(held);
++        }
++        for (i, (through_memory, shared)) in outputs[0].iter().zip(&outputs[1]).enumerate() {
++            assert!(through_memory == shared, "memory differs at step {i}");
++        }
++    }
++
+     /// memory written after the GPU drew over it by something that doesn't wait for the drawing stays when the drawing's written back
+     #[cfg(feature = "vulkan")]
+     #[test]
+@@ -6581,6 +6651,43 @@ mod tests {
          }
      }
  
@@ -1713,7 +1785,7 @@ index 97e2f48..f8748c8 100644
      /// which start as the buffers were after the title's own draw,
      /// and a transfer turns the twin's picture upright beside the screen's
 diff --git a/crates/zakuro-gpu/src/raster/hardware.rs b/crates/zakuro-gpu/src/raster/hardware.rs
-index 617c3c5..8b8615d 100644
+index 617c3c5..1a837fc 100644
 --- a/crates/zakuro-gpu/src/raster/hardware.rs
 +++ b/crates/zakuro-gpu/src/raster/hardware.rs
 @@ -44,6 +44,7 @@ const FRAGMENT_SPIRV: &[u8] = include_bytes!("../../shaders/raster.frag.spv");
@@ -1724,7 +1796,17 @@ index 617c3c5..8b8615d 100644
  const UPRIGHT_SPIRV: &[u8] = include_bytes!("../../shaders/upright.comp.spv");
  /// upright.comp built w/ TO_IMAGE, for a presenter sharing the device
  const UPRIGHT_IMAGE_SPIRV: &[u8] = include_bytes!("../../shaders/upright_image.comp.spv");
-@@ -1625,6 +1626,11 @@ pub struct Hardware {
+@@ -446,6 +447,9 @@ struct Surface {
+     /// bytes a fill wrote after the GPU drew there, from the buffer's start,
+     /// memory's from then on and none of the image's, what it drew past them still has to come down, around them
+     stale: Option<(u32, u32)>,
++    /// rows of the image that don't hold what the shadow does, handed over to another surface (see take_rows):
++    /// they take memory's bytes b4 they're used, unless a fill clears them or newer rows come back over them first
++    behind: Option<(u32, u32)>,
+     capture: Option<Capture>,
+     /// when drawing scaled, an image at the console's res the surface goes thru on its way to and from guest
+     /// memory, plus a copy of the scaled image for showing it
+@@ -1625,6 +1629,13 @@ pub struct Hardware {
      /// so there a depth buffer gets scaled on the CPU on its way to and from memory (that's rare),
      /// and it has no image at the console's res
      depth_blits: bool,
@@ -1732,11 +1814,13 @@ index 617c3c5..8b8615d 100644
 +    depth_scale: Option<Compute>,
 +    /// ZAKURO_DEPTH_GPU=0 goes back to scaling them on the CPU
 +    depth_on_gpu: bool,
++    /// depth buffers over the same memory hand their rows over on the GPU, ZAKURO_DEPTH_SHARE=0 turns it off
++    pub(super) depth_share: bool,
 +    depth_times: DepthTimes,
      timing: Option<Timing>,
      barriers: u64,
      /// was anything that writes memory recorded since the last barrier, w/o that another one adds nothing
-@@ -1738,7 +1744,7 @@ impl Hardware {
+@@ -1738,7 +1749,7 @@ impl Hardware {
              // ZAKURO_DEPTH_BLITS=0 scales depth buffers the other way anyway, to tell the two apart
              let depth_blits = blits_into(depth_format) && std::env::var("ZAKURO_DEPTH_BLITS").map_or(true, |v| v != "0");
              if !depth_blits {
@@ -1745,17 +1829,137 @@ index 617c3c5..8b8615d 100644
              }
              let timestamps = instance.get_physical_device_queue_family_properties(physical)[family as usize].timestamp_valid_bits > 0;
              // the driver checks the data is for this GPU and ignores it if not
-@@ -1852,6 +1858,9 @@ impl Hardware {
+@@ -1852,6 +1863,10 @@ impl Hardware {
                  depth_format,
                  blits,
                  depth_blits,
 +                depth_scale: None,
 +                depth_on_gpu: std::env::var("ZAKURO_DEPTH_GPU").map_or(true, |v| v != "0"),
++                depth_share: std::env::var("ZAKURO_DEPTH_SHARE").map_or(true, |v| v != "0"),
 +                depth_times: DepthTimes::default(),
                  // the queue has to count time for timestamps to mean anything
                  timing: (std::env::var_os("ZAKURO_GPU_TIMES").is_some() && timestamps).then(|| Timing {
                          period: properties.limits.timestamp_period as f64,
-@@ -2657,6 +2666,7 @@ impl Hardware {
+@@ -2473,6 +2488,7 @@ impl Hardware {
+                     write_guarded: None,
+                     cleared: None,
+                     stale: None,
++                    behind: None,
+                     capture: None,
+                     native,
+                     screen: None,
+@@ -2496,16 +2512,24 @@ impl Hardware {
+         let others: Vec<usize> = (0..self.surfaces.len())
+             .filter(|&i| i != index && self.surfaces[i].dirty_overlaps(from, to))
+             .collect();
+-        if !others.is_empty() {
+-            self.write_back(memory, others)?;
++        // a depth buffer drawn over the same memory w/ another height holds the same rows at the same bytes,
++        // they can go from one image to the other on the GPU w/o a trip thru guest memory, which waits for the GPU
++        let shared = !others.is_empty() && others.iter().all(|&i| self.shares(i, index));
++        if !shared && !others.is_empty() {
++            self.write_back(memory, others.clone())?;
+             self.begin()?;
+         }
+         // into the last lookup's buffer, allocating a surface's worth of bytes for each costs more than reading them
+         // compared in place where memory is in one piece, most lookups find nothing changed
+         let mut bytes = std::mem::take(&mut self.scratch);
+         let whole = 0..size as usize;
+-        // bytes a fill wrote can hold what the shadow does and still be newer than the image
+-        let stale = self.surfaces[index].stale.is_some();
++        // bytes a fill wrote can hold what the shadow does and still be newer than the image,
++        // and rows handed over have to take memory's again, unless newer ones are about to come back over all of them
++        let behind = self.surfaces[index].behind.is_some_and(|(start, end)| {
++            let back = |&i: &usize| self.surfaces[i].dirty.is_some_and(|(from, to)| from <= start && end <= to);
++            !(shared && others.iter().any(back))
++        });
++        let stale = self.surfaces[index].stale.is_some() || behind;
+         // and none at all where nothing wrote over them since memory last held what the shadow does, a frame's buffers are MBs
+         let unchanged = !stale && self.surfaces[index].watch.is_some_and(|watch| memory.unchanged(addr, size, watch));
+         let same = unchanged
+@@ -2530,10 +2554,81 @@ impl Hardware {
+             // memory holds what the shadow does now, till something writes over it
+             self.surfaces[index].watch = memory.watch(addr, size);
+         }
++        if shared {
++            // after the upload, which would put memory's older rows over them
++            for other in others {
++                self.take_rows(memory, other, index)?;
++            }
++        }
+         self.surfaces[index].checked = true;
+         Ok(index)
+     }
+ 
++    /// can what one depth buffer drew move to another on the GPU: both over the same memory from the same address,
++    /// w/ rows as wide and laid out the same, so a row of one is that row of the other
++    fn shares(&self, from: usize, to: usize) -> bool {
++        let (a, b) = (&self.surfaces[from], &self.surfaces[to]);
++        self.depth_share
++            && !self.twins
++            && matches!(a.kind, Kind::Depth(_))
++            && (a.addr, a.width, a.kind, a.tiled) == (b.addr, b.width, b.kind, b.tiled)
++            && a.stale.is_none()
++            && a.cleared.is_none()
++            && b.stale.is_none()
++            && b.cleared.is_none()
++            && !a.twinned
++            && !b.twinned
++            && a.dirty.is_some_and(|(_, end)| end <= b.height)
++    }
++
++    /// copies the rows one depth buffer drew into another over the same memory (see shares), which holds them
++    /// from then on: it's the one that writes them back when something needs them in guest memory
++    fn take_rows<M: GpuMemory>(&mut self, memory: &mut M, from: usize, to: usize) -> Result<(), String> {
++        let Some((start, end)) = self.surfaces[from].dirty else { return Ok(()) };
++        self.begin()?;
++        self.end_rendering();
++        self.mark(Work::Copy, false);
++        self.barrier();
++        let (source, target) = (&self.surfaces[from], &self.surfaces[to]);
++        let n = self.scale;
++        // images keep their rows bottom first, so where a row of memory sits depends on the height
++        let y = |height: u32| ((height - end) * n) as i32;
++        let layers = vk::ImageSubresourceLayers::default()
++            .aspect_mask(vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL)
++            .layer_count(1);
++        let region = [vk::ImageCopy::default()
++            .src_subresource(layers)
++            .src_offset(vk::Offset3D { x: 0, y: y(source.height), z: 0 })
++            .dst_subresource(layers)
++            .dst_offset(vk::Offset3D { x: 0, y: y(target.height), z: 0 })
++            .extent(vk::Extent3D { width: source.width * n, height: (end - start) * n, depth: 1 })];
++        let images = (source.image.image, target.image.image);
++        // safe bc we're recording, outside rendering, between two images of one format in the general layout
++        // made for transfers, the region lying inside both (shares checks the rows fit the target)
++        unsafe {
++            self.unfenced = true;
++            self.device.cmd_copy_image(self.commands, images.0, vk::ImageLayout::GENERAL, images.1, vk::ImageLayout::GENERAL, &region);
++        }
++        self.uploads = true;
++        self.depth_times.handed_over();
++        let target = &mut self.surfaces[to];
++        target.behind = target.behind.and_then(|behind| without(behind, (start, end)));
++        target.drew((start, end));
++        // the CPU's reads and writes of the rows ask for them, as after a draw
++        target.guard(memory);
++        target.guard_writes(memory);
++        let source = &mut self.surfaces[from];
++        source.dirty = None;
++        source.guarded = None;
++        source.write_guarded = None;
++        // memory never got these rows, the image isn't what it holds there anymore
++        source.behind = Some(source.behind.map_or((start, end), |(from, to)| (from.min(start), to.max(end))));
++        source.checked = false;
++        source.replaced();
++        self.overdrawn(to, (start, end), None);
++        Ok(())
++    }
++
+     /// the GPU drew rows of a surface that other surfaces over the same memory hold older,
+     /// the next use of one looks at memory again after what this one drew gets written back
+     /// the other buffer of the same draw is left alone, titles pack color and depth next to each other
+@@ -2657,6 +2752,7 @@ impl Hardware {
                  };
              }
              Kind::Depth(sample) => {
@@ -1763,7 +1967,7 @@ index 617c3c5..8b8615d 100644
                  let mut values = vec![0u32; pixels as usize];
                  let mut stencil = vec![0u8; pixels as usize];
                  for y in 0..height {
-@@ -2680,6 +2690,10 @@ impl Hardware {
+@@ -2680,6 +2776,10 @@ impl Hardware {
                  // a depth buffer w/ no image at the console's res goes straight to its scaled one,
                  // scaled here like a blit up scales, thru a buffer of its own when that's more than the ring takes
                  let n = if self.surfaces[index].native.is_some() { 1 } else { self.scale };
@@ -1774,7 +1978,7 @@ index 617c3c5..8b8615d 100644
                  if n > 1 {
                      values = scale_up(&values, width, height, n);
                      stencil = scale_up(&stencil, width, height, n);
-@@ -2716,6 +2730,8 @@ impl Hardware {
+@@ -2716,6 +2816,8 @@ impl Hardware {
                  if let Some(staging) = staging {
                      self.staged.push((self.batch, staging));
                  }
@@ -1783,7 +1987,39 @@ index 617c3c5..8b8615d 100644
              }
          }
          if self.scale > 1 {
-@@ -5246,7 +5262,7 @@ impl Hardware {
+@@ -2724,6 +2826,7 @@ impl Hardware {
+         }
+         self.uploads = true;
+         // what memory holds is the same in between
++        self.surfaces[index].behind = None;
+         self.surfaces[index].replaced();
+         self.surfaces[index].untwin();
+         Ok(())
+@@ -3143,6 +3246,7 @@ impl Hardware {
+                     self.clear_rows(index, rows, &pixel)?;
+                     let surface = &mut self.surfaces[index];
+                     surface.keep_rows(rows.0 as usize * row..rows.1 as usize * row, &pixel);
++                    surface.behind = surface.behind.and_then(|behind| without(behind, rows));
+                     // memory holds those rows like the image does now, what the GPU drew that hasn't come down is the rest
+                     // a buffer of another shape drawn over the filled rows doesn't get this one written back
+                     // first, Inazuma Eleven GO draws both screens thru one every frame
+@@ -3231,6 +3335,7 @@ impl Hardware {
+             // the pixel stands in for the bytes instead of a copy of them, and is all of it in between too
+             surface.untwin();
+             surface.keep_pixel(&pixel);
++            surface.behind = None;
+             surface.dirty = None;
+             surface.guarded = None;
+             surface.write_guarded = None;
+@@ -4257,6 +4362,7 @@ impl Hardware {
+             surface.write_guarded = None;
+             surface.cleared = None;
+             surface.stale = None;
++            surface.behind = None;
+             surface.checked = false;
+             surface.replaced();
+         }
+@@ -5246,7 +5352,7 @@ impl Hardware {
          let size = size.next_power_of_two();
          // safe bc it's plain object creation on our device
          unsafe {
@@ -1792,7 +2028,7 @@ index 617c3c5..8b8615d 100644
              let buffer = self
                  .device
                  .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage).sharing_mode(vk::SharingMode::EXCLUSIVE), None)
-@@ -5474,7 +5490,10 @@ impl Hardware {
+@@ -5474,7 +5580,10 @@ impl Hardware {
          // one w/ no image at the console's res (a depth buffer on a GPU that can't blit them) comes back at its
          // scaled size and gets scaled down here
          let scale = self.scale;
@@ -1804,7 +2040,7 @@ index 617c3c5..8b8615d 100644
          let size_of = |s: &Surface| {
              let pixels = (s.width * s.height * factor(s) * factor(s)) as u64;
              match s.kind {
-@@ -5491,9 +5510,18 @@ impl Hardware {
+@@ -5491,9 +5600,18 @@ impl Hardware {
                      self.device.free_memory(old.memory, None);
                  }
              }
@@ -1824,7 +2060,7 @@ index 617c3c5..8b8615d 100644
          let mut offsets = Vec::with_capacity(dirty.len());
          self.barrier();
          if self.scale > 1 {
-@@ -5507,6 +5535,7 @@ impl Hardware {
+@@ -5507,6 +5625,7 @@ impl Hardware {
          for &i in &dirty {
              let s = &self.surfaces[i];
              let n = factor(s);
@@ -1832,7 +2068,7 @@ index 617c3c5..8b8615d 100644
              let extent = vk::Extent3D { width: s.width * n, height: s.height * n, depth: 1 };
              let region = |at: u64, aspect: vk::ImageAspectFlags| {
                  vk::BufferImageCopy::default()
-@@ -5523,11 +5552,31 @@ impl Hardware {
+@@ -5523,11 +5642,31 @@ impl Hardware {
                  ],
              };
              let image = s.native.as_ref().unwrap_or(&s.image).image;
@@ -1868,7 +2104,7 @@ index 617c3c5..8b8615d 100644
          }
          let to_host = [vk::MemoryBarrier2::default()
              .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
-@@ -5537,8 +5586,11 @@ impl Hardware {
+@@ -5537,8 +5676,11 @@ impl Hardware {
          // safe bc we're recording
          unsafe { self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().memory_barriers(&to_host)) };
  
@@ -1880,7 +2116,7 @@ index 617c3c5..8b8615d 100644
          let Some(readback) = self.readback.as_ref() else { return Ok(()) };
          if readback.incoherent {
              let range = [vk::MappedMemoryRange::default().memory(readback.memory).offset(0).size(vk::WHOLE_SIZE)];
-@@ -5558,6 +5610,81 @@ impl Hardware {
+@@ -5558,6 +5700,81 @@ impl Hardware {
                  }
              }
          }
@@ -1962,7 +2198,7 @@ index 617c3c5..8b8615d 100644
          Ok(())
      }
  
-@@ -5719,7 +5846,7 @@ impl Drop for Hardware {
+@@ -5719,7 +5936,7 @@ impl Drop for Hardware {
                  self.device.destroy_buffer(buffer.buffer, None);
                  self.device.free_memory(buffer.memory, None);
              }
@@ -1971,7 +2207,7 @@ index 617c3c5..8b8615d 100644
                  self.device.destroy_pipeline(compute.pipeline, None);
                  self.device.destroy_pipeline_layout(compute.layout, None);
                  self.device.destroy_descriptor_set_layout(compute.set_layout, None);
-@@ -5797,6 +5924,60 @@ fn logic_op(op: LogicOp) -> vk::LogicOp {
+@@ -5797,6 +6014,68 @@ fn logic_op(op: LogicOp) -> vk::LogicOp {
      }
  }
  
@@ -1986,9 +2222,16 @@ index 617c3c5..8b8615d 100644
 +    convert: std::time::Duration,
 +    other_reads: u32,
 +    other_wait: std::time::Duration,
++    /// hand-overs between depth buffers done on the GPU, see Hardware::take_rows
++    shared: u32,
 +}
 +
 +impl DepthTimes {
++    fn handed_over(&mut self) {
++        self.shared += 1;
++        self.report();
++    }
++
 +    fn uploaded(&mut self, took: std::time::Duration) {
 +        self.uploads += 1;
 +        self.upload += took;
@@ -2015,7 +2258,7 @@ index 617c3c5..8b8615d 100644
 +        let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
 +        log::debug!(
 +            target: "zakuro::depth",
-+            "depth, last {:.1} s: {} uploads {:.0} ms; {} read-backs, {:.0} ms waiting, {:.0} ms converting; other read-backs: {}, {:.0} ms waiting",
++            "depth, last {:.1} s: {} uploads {:.0} ms; {} read-backs, {:.0} ms waiting, {:.0} ms converting; other read-backs: {}, {:.0} ms waiting; {} handed over on the GPU",
 +            since.elapsed().as_secs_f64(),
 +            self.uploads,
 +            ms(self.upload),
@@ -2024,6 +2267,7 @@ index 617c3c5..8b8615d 100644
 +            ms(self.convert),
 +            self.other_reads,
 +            ms(self.other_wait),
++            self.shared,
 +        );
 +        *self = DepthTimes { since: Some(std::time::Instant::now()), ..DepthTimes::default() };
 +    }
@@ -2032,7 +2276,7 @@ index 617c3c5..8b8615d 100644
  /// texels, rows of width, at n times their size each way, each the square of them a nearest blit up makes of it
  fn scale_up<T: Copy>(texels: &[T], width: u32, height: u32, n: u32) -> Vec<T> {
      let (width, height, n) = (width as usize, height as usize, n as usize);
-@@ -5937,6 +6118,12 @@ pub(crate) fn render_device(
+@@ -5937,6 +6216,12 @@ pub(crate) fn render_device(
      if dynamic.logic_op {
          info = info.push_next(&mut logic_op_state);
      }
@@ -2045,6 +2289,14 @@ index 617c3c5..8b8615d 100644
      // safe bc the caller checked the device has all of this
      let device = unsafe { instance.create_device(physical, &info, None) }.map_err(vk_error("create a device"))?;
      // safe bc it's a queue the device was made w/
+@@ -6096,6 +6381,7 @@ mod tests {
+                 write_guarded: None,
+                 cleared: None,
+                 stale: None,
++                behind: None,
+                 capture: None,
+                 native: None,
+                 screen: None,
 diff --git a/crates/zakuro/Cargo.toml b/crates/zakuro/Cargo.toml
 index d03c9ab..b65710f 100644
 --- a/crates/zakuro/Cargo.toml
