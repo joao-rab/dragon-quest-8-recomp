@@ -22,6 +22,9 @@ permissions:
 env:
   ZAKURO_REPO: https://github.com/fearkov/zakuro.git
   ZAKURO_COMMIT: '14e5786904727f8438600741e6b74b65be5e9f42'     # Zakuro 0.2.33, the base of kit/zakuro-local.patch
+  # whole-program optimization for the game program: a slower build, a somewhat faster game
+  CARGO_PROFILE_RELEASE_LTO: fat
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
   EXE: DragonQuestVIII
   # cargo's binary keeps its name in Zakuro's crates/game; the packages rename it to EXE
   BIN: LaytonMiracleMask
