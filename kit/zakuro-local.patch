@@ -1345,7 +1345,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/crates/zakuro-gpu/src/backend/vulkan.rs b/crates/zakuro-gpu/src/backend/vulkan.rs
-index 2fac461..cedbfa0 100644
+index 2fac461..df81517 100644
 --- a/crates/zakuro-gpu/src/backend/vulkan.rs
 +++ b/crates/zakuro-gpu/src/backend/vulkan.rs
 @@ -130,6 +130,12 @@ pub struct VulkanPresenter {
@@ -1450,6 +1450,37 @@ index 2fac461..cedbfa0 100644
      /// does a present wait for the display, instead of handing the frame over and moving on
      pub fn waits_for_display(&self) -> bool {
          self.waits
+@@ -919,7 +952,30 @@ impl Presenter for VulkanPresenter {
+             .wait_semaphores(&signal)
+             .swapchains(&swapchains)
+             .image_indices(&indices);
++        let submitted = std::time::Instant::now();
+         let result = unsafe { self.swapchain_device.queue_present(self.queue, &present) };
++        // Measure host-side call spacing separately from time blocked in the driver.
++        thread_local! {
++            static SAMPLE: std::cell::RefCell<(Option<std::time::Instant>, Vec<u64>, u64)> =
++                std::cell::RefCell::new((None, Vec::with_capacity(300), 0));
++        }
++        let blocked = submitted.elapsed().as_micros() as u64;
++        SAMPLE.with(|cell| {
++            let mut state = cell.borrow_mut();
++            let (last, intervals, peak) = &mut *state;
++            if let Some(prev) = last.replace(submitted) {
++                intervals.push(submitted.duration_since(prev).as_micros() as u64);
++                *peak = (*peak).max(blocked);
++                if intervals.len() == 300 {
++                    intervals.sort_unstable();
++                    log::info!(target: "zakuro", "pacing-vk: 300 calls, intervals p50 {:.2} p95 {:.2} p99 {:.2} max {:.2} ms, peak present wait {:.2} ms",
++                        intervals[149] as f64/1000., intervals[284] as f64/1000., intervals[296] as f64/1000.,
++                        intervals[299] as f64/1000., *peak as f64/1000.);
++                    intervals.clear();
++                    *peak = 0;
++                }
++            }
++        });
+ 
+         self.frame = (self.frame + 1) % FRAMES_IN_FLIGHT;
+ 
 diff --git a/crates/zakuro-gpu/src/latest_ready.rs b/crates/zakuro-gpu/src/latest_ready.rs
 new file mode 100644
 index 0000000..927973d
@@ -3607,7 +3638,7 @@ index 0000000..28921e8
 +    }
 +}
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..88d65fd 100644
+index 301e984..8588efe 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -5,11 +5,16 @@ mod audio;
@@ -3655,7 +3686,7 @@ index 301e984..88d65fd 100644
      let mut app = App {
          keyboard: Keyboard::new(settings.keys.clone()),
          gamepads: gamepad::Gamepads::new(settings.pad.clone()),
-@@ -129,7 +141,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -129,10 +141,11 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          shown: 0,
          spent: Spent::default(),
          paused: false,
@@ -3664,7 +3695,11 @@ index 301e984..88d65fd 100644
          fast_forwarding: false,
          focused: true,
          next_shown: Instant::now(),
-@@ -144,6 +156,14 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
++        pacing_grid: None,
+         stop: false,
+         camera: None,
+         microphone: None,
+@@ -144,6 +157,14 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          wireless_reboot: None,
          maximized_before_full_screen: false,
          resize_after_full_screen: false,
@@ -3679,7 +3714,7 @@ index 301e984..88d65fd 100644
      };
  
      if let Some(frames) = app.options.headless {
-@@ -201,6 +221,23 @@ fn show_folder(folder: &Path) {
+@@ -201,6 +222,23 @@ fn show_folder(folder: &Path) {
      }
  }
  
@@ -3703,7 +3738,7 @@ index 301e984..88d65fd 100644
  /// the system's place for a program's data
  fn default_data_dir() -> Option<PathBuf> {
      let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-@@ -215,17 +252,11 @@ fn default_data_dir() -> Option<PathBuf> {
+@@ -215,17 +253,11 @@ fn default_data_dir() -> Option<PathBuf> {
  }
  
  /// how long ago a state was saved, like a person would say it
@@ -3725,7 +3760,7 @@ index 301e984..88d65fd 100644
  }
  
  /// saves Zakuro kept in the cwd b4 it had a place for them, copied there the first time, the old ones stay as they were
-@@ -356,7 +387,8 @@ struct Running {
+@@ -356,7 +388,8 @@ struct Running {
      /// played back in place of the keyboard's and the controllers', and the frames run
      replay: Option<zakuro_core::replay::Replay>,
      frame: u64,
@@ -3735,7 +3770,7 @@ index 301e984..88d65fd 100644
      frames: u32,
      counting_since: Instant,
      fps: f32,
-@@ -378,7 +410,7 @@ impl Running {
+@@ -378,7 +411,7 @@ impl Running {
      }
  
      fn count_frame(&mut self) {
@@ -3744,7 +3779,7 @@ index 301e984..88d65fd 100644
          let elapsed = self.counting_since.elapsed();
          if elapsed >= Duration::from_millis(500) {
              self.fps = self.frames as f32 / elapsed.as_secs_f32();
-@@ -441,11 +473,11 @@ struct App {
+@@ -441,14 +474,15 @@ struct App {
      spent: Spent,
      /// stopped w/ F1, w/o the menu
      paused: bool,
@@ -3759,7 +3794,11 @@ index 301e984..88d65fd 100644
      fast_forwarding: bool,
      /// when fast forward shows its next frame, on a grid at the console's frame rate
      next_shown: Instant,
-@@ -470,6 +502,21 @@ struct App {
++    pacing_grid: Option<(Duration, Duration)>,
+     stop: bool,
+     /// what the running game's cameras were given to see, to give them another only when the settings change it
+     camera: Option<(CameraSource, Option<PathBuf>)>,
+@@ -470,6 +504,21 @@ struct App {
      /// the layout or the scale changed while the window was full screen, which kept its size,
      /// so leaving full screen fits the window to them
      resize_after_full_screen: bool,
@@ -3781,7 +3820,7 @@ index 301e984..88d65fd 100644
  }
  
  /// how long each step of the loop took, its mean and its longest
-@@ -504,6 +551,87 @@ impl std::fmt::Display for Times {
+@@ -504,6 +553,87 @@ impl std::fmt::Display for Times {
  /// one 3DS frame, about 16.71 ms
  const FRAME_TIME: Duration =
      Duration::from_nanos(zakuro_core::CYCLES_PER_FRAME * 1_000_000_000 / zakuro_core::kernel::thread::CPU_CLOCK_HZ);
@@ -3869,7 +3908,7 @@ index 301e984..88d65fd 100644
  /// how far behind the schedule may fall b4 it starts over instead of running fast to catch up, after a pause say
  const CATCH_UP_LIMIT: Duration = Duration::from_millis(200);
  /// frames that may go unshown in a row while catching up
-@@ -527,9 +655,22 @@ impl ApplicationHandler for App {
+@@ -527,9 +657,22 @@ impl ApplicationHandler for App {
          }
  
          let size = self.window_size();
@@ -3893,7 +3932,7 @@ index 301e984..88d65fd 100644
          }
          let renderer = self.options.renderer.unwrap_or(match self.settings.renderer {
              Renderer::Vulkan => RendererKind::Vulkan,
-@@ -546,18 +687,22 @@ impl ApplicationHandler for App {
+@@ -546,18 +689,22 @@ impl ApplicationHandler for App {
          });
          match backend {
              Ok((window, mut backend)) => {
@@ -3917,7 +3956,7 @@ index 301e984..88d65fd 100644
                  // the game the command line names starts on the device the presenter may lend the renderer, once there's one
                  self.start();
              }
-@@ -570,25 +715,37 @@ impl ApplicationHandler for App {
+@@ -570,25 +717,37 @@ impl ApplicationHandler for App {
  
      fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
          // Tab is fast forward while a game runs, not a key for moving the UI's focus around
@@ -3957,7 +3996,7 @@ index 301e984..88d65fd 100644
                  self.blow(false);
                  self.keyboard.release();
              }
-@@ -597,6 +754,8 @@ impl ApplicationHandler for App {
+@@ -597,6 +756,8 @@ impl ApplicationHandler for App {
                      backend.resize(size.width, size.height);
                  }
              }
@@ -3966,7 +4005,7 @@ index 301e984..88d65fd 100644
              WindowEvent::KeyboardInput { event, .. } => self.key(event, consumed),
              WindowEvent::MouseInput { state, button, .. } => {
                  if button == MouseButton::Left {
-@@ -619,6 +778,18 @@ impl ApplicationHandler for App {
+@@ -619,6 +780,18 @@ impl ApplicationHandler for App {
          }
      }
  
@@ -3985,7 +4024,7 @@ index 301e984..88d65fd 100644
      fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
          if let Some(window) = &self.window {
              window.request_redraw();
-@@ -644,7 +815,8 @@ impl App {
+@@ -644,7 +817,8 @@ impl App {
              find_recompiled: !interpret,
              hardware_renderer: self.options.hardware_rasterizer.unwrap_or(settings.hardware_rasterizer),
              texture_packs: settings.texture_packs,
@@ -3995,7 +4034,7 @@ index 301e984..88d65fd 100644
              enhancements: settings
                  .enhancements
                  .iter()
-@@ -780,7 +952,14 @@ impl App {
+@@ -780,7 +954,14 @@ impl App {
          if !notes.is_empty() {
              self.menus.message = Some(notes.join("\n\n"));
          }
@@ -4010,7 +4049,7 @@ index 301e984..88d65fd 100644
          // the new game's cameras see what the settings say, and it plays in the room the player's in
          self.camera = None;
          self.apply_camera();
-@@ -790,6 +969,7 @@ impl App {
+@@ -790,6 +971,7 @@ impl App {
          // nothing left open holds the game back
          self.menus.menu_open = false;
          self.menus.settings_open = false;
@@ -4018,7 +4057,7 @@ index 301e984..88d65fd 100644
          self.menus.game_settings = None;
          self.keyboard.release();
          self.paused = false;
-@@ -828,10 +1008,29 @@ impl App {
+@@ -828,10 +1010,29 @@ impl App {
      fn key(&mut self, event: KeyEvent, consumed: bool) {
          let pressed = event.state == ElementState::Pressed;
          let PhysicalKey::Code(code) = event.physical_key else { return };
@@ -4048,7 +4087,7 @@ index 301e984..88d65fd 100644
          // a binding waiting for a key takes it, Escape leaves it as it was
          if let (true, Some(index)) = (pressed, self.menus.rebinding) {
              self.menus.rebinding = None;
-@@ -843,35 +1042,47 @@ impl App {
+@@ -843,35 +1044,47 @@ impl App {
              }
              return;
          }
@@ -4113,7 +4152,7 @@ index 301e984..88d65fd 100644
              self.blow(pressed);
          }
          // letting go always gets thru, so no button stays held
-@@ -882,17 +1093,184 @@ impl App {
+@@ -882,17 +1095,184 @@ impl App {
  
      /// takes in the controllers' buttons, a binding waiting for one takes it, and Home opens and closes the menu over the game
      fn poll_gamepads(&mut self) {
@@ -4135,10 +4174,8 @@ index 301e984..88d65fd 100644
 +                    };
 +                    let shown = number.map_or_else(|| gamepad::button_name(button).to_owned(), |number| i18n::trf("Button {n}", &[("n", &number.to_string())]));
 +                    self.menus.toast = Some((i18n::trf("{name} set to {shown}", &[("name", i18n::tr(name)), ("shown", &shown)]), Instant::now()));
-                 }
-                 self.apply_settings();
--            } else if button == gilrs::Button::Mode && self.game.is_some() {
--                self.menus.menu_open = !self.menus.menu_open;
++                }
++                self.apply_settings();
 +            }
 +        }
 +        self.pad_shortcuts();
@@ -4201,7 +4238,7 @@ index 301e984..88d65fd 100644
 +            for &button in &held {
 +                if !self.combo_capture.contains(&button) {
 +                    self.combo_capture.push(button);
-+                }
+                 }
 +            }
 +            if held.is_empty() && !self.combo_capture.is_empty() {
 +                let combo: Vec<gilrs::Button> = std::mem::take(&mut self.combo_capture).into_iter().take(2).collect();
@@ -4209,7 +4246,9 @@ index 301e984..88d65fd 100644
 +                let action = ShortcutAction::ALL[index];
 +                self.menus.toast = Some((i18n::trf("{name} set to {shown}", &[("name", i18n::tr(action.name())), ("shown", &gamepad::combo_name(&combo))]), Instant::now()));
 +                self.settings.shortcuts.set_pad(action, combo);
-+                self.apply_settings();
+                 self.apply_settings();
+-            } else if button == gilrs::Button::Mode && self.game.is_some() {
+-                self.menus.menu_open = !self.menus.menu_open;
 +            }
 +            self.pad_shortcuts_held = ShortcutAction::ALL.to_vec();
 +            self.gamepads.suppress(Vec::new());
@@ -4302,7 +4341,7 @@ index 301e984..88d65fd 100644
      }
  
      /// is the pointer busy w/ something other than the game
-@@ -951,6 +1329,11 @@ impl App {
+@@ -951,6 +1331,11 @@ impl App {
                  self.resize_after_full_screen = false;
              }
              window.set_fullscreen((!full).then_some(Fullscreen::Borderless(None)));
@@ -4314,7 +4353,7 @@ index 301e984..88d65fd 100644
              // the layout may have changed meanwhile, full screen kept the window's size thru it
              // a window maximized b4 comes back maximized, resizing it would take it out of that
              if full && self.resize_after_full_screen && !self.maximized_before_full_screen {
-@@ -970,8 +1353,11 @@ impl App {
+@@ -970,8 +1355,11 @@ impl App {
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
          if let Some(game) = &mut self.game {
@@ -4328,7 +4367,7 @@ index 301e984..88d65fd 100644
                  log::info!("frame interpolation {}", if on { "on" } else { "off" });
              }
              // games read the 3D slider every frame
-@@ -986,6 +1372,63 @@ impl App {
+@@ -986,6 +1374,63 @@ impl App {
          self.gamepads.set_buttons(self.settings.pad.clone());
          self.apply_volume();
          self.apply_layout();
@@ -4392,7 +4431,7 @@ index 301e984..88d65fd 100644
      }
  
      /// gives the running game's cameras what the settings say they see, when it isn't what they have
-@@ -1042,6 +1485,8 @@ impl App {
+@@ -1042,6 +1487,8 @@ impl App {
              backend.set_top_width(self.active.top_shape.width());
              backend.set_scaling(self.active.filter.screens(), self.active.integer_scale);
              backend.set_stereo(self.active.stereo());
@@ -4401,7 +4440,7 @@ index 301e984..88d65fd 100644
          }
          let scale = if self.options.scale.is_none() { self.active.scale.max(1) } else { self.scale };
          if scale != self.scale || self.active.layout != self.layout || self.active.orientation != self.orientation || self.active.top_shape != self.top_shape {
-@@ -1066,6 +1511,9 @@ impl App {
+@@ -1066,6 +1513,9 @@ impl App {
  
      /// the window size that fits the screens at the chosen scale
      fn window_size(&self) -> winit::dpi::Size {
@@ -4411,7 +4450,7 @@ index 301e984..88d65fd 100644
          let (width, height) = self.layout.screens().size(self.top_shape.width());
          let (width, height) = match self.orientation.screen_orientation().is_portrait() {
              true => (height, width),
-@@ -1269,7 +1717,13 @@ impl App {
+@@ -1269,7 +1719,13 @@ impl App {
              Action::CopyReport => {
                  if let (Some(game), Some(gui)) = (&self.game, &self.gui) {
                      gui.ctx.copy_text(report::text(&game.name, &game.system));
@@ -4426,7 +4465,7 @@ index 301e984..88d65fd 100644
                  }
              }
              Action::Cheat(index, on) => {
-@@ -1321,6 +1775,25 @@ impl App {
+@@ -1321,6 +1777,25 @@ impl App {
                      }
                  }
              }
@@ -4452,7 +4491,7 @@ index 301e984..88d65fd 100644
              Action::Quit => event_loop.exit(),
              Action::Settings => self.apply_settings(),
              Action::Keyboard(text, button) => {
-@@ -1353,24 +1826,20 @@ impl App {
+@@ -1353,24 +1828,20 @@ impl App {
          // a game waiting on its keyboard waits for the user, not running
          let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
          let playing = self.game.is_some() && !self.paused && !self.menus.over_game() && !typing;
@@ -4487,7 +4526,7 @@ index 301e984..88d65fd 100644
                  self.next_frame = Instant::now();
              }
          }
-@@ -1383,21 +1852,24 @@ impl App {
+@@ -1383,29 +1854,71 @@ impl App {
              audio.hold();
          }
  
@@ -4516,11 +4555,34 @@ index 301e984..88d65fd 100644
 +        // With either kind of VSync, not only a waiting presenter: "latest ready" doesn't count as waiting, but a driver
 +        // still held every present past the display's rate, and the game w/ it (90 a second ran slow at 75 Hz)
 +        let faster = (waits || self.settings.vsync) && frame_time() < self.display_refresh;
-+        let unshown = if fast || faster { Instant::now() < self.next_shown } else { skips_showing(playing, behind, waits, self.skipped) };
++        // One independent presentation deadline per display refresh. Select the
++        // emulated frame whose time interval contains that deadline.
++        let paced = playing && !fast && faster && self.settings.vsync;
++        let grid = paced.then_some((frame_time(), self.display_refresh));
++        if self.pacing_grid != grid {
++            self.pacing_grid = grid;
++            self.next_shown = Instant::now();
++            if paced {
++                log::info!("pacing-grid: enabled, interval {:.3} ms", self.display_refresh.as_secs_f64()*1000.);
++            }
++        }
++        let unshown = if paced {
++            self.next_shown > self.next_frame
++        } else if fast || faster { Instant::now() < self.next_shown } else { skips_showing(playing, behind, waits, self.skipped) };
          if unshown {
              self.skipped += 1;
          } else {
-@@ -1405,7 +1877,15 @@ impl App {
+             self.skipped = 0;
++            if paced {
++                let slack = self.next_shown.saturating_duration_since(Instant::now());
++                let coarse = slack.saturating_sub(Duration::from_micros(400));
++                if !coarse.is_zero() {
++                    std::thread::sleep(coarse);
++                }
++                while Instant::now() < self.next_shown {
++                    std::hint::spin_loop();
++                }
++            }
              let start = Instant::now();
              self.present(event_loop);
              // the next one a frame later, or right away after falling behind, at the console's rate on average
@@ -4533,11 +4595,19 @@ index 301e984..88d65fd 100644
 +            // local: never more than one showing ahead of now: shown 75 times a second w/ a 60th added each time, it ran
 +            // ahead of the clock (half a minute after a couple of minutes) and fast forward, waiting for it, showed nothing
 +            let now = Instant::now();
-+            self.next_shown = (self.next_shown + every).clamp(now - every, now + every);
++            if paced {
++                // Recover from stalls without a burst of back-to-back presents.
++                self.next_shown += self.display_refresh;
++                if self.next_shown <= now {
++                    self.next_shown = now + self.display_refresh;
++                }
++            } else {
++                self.next_shown = (self.next_shown + every).clamp(now - every, now + every);
++            }
              self.spent.showing.add(start.elapsed());
              self.shown += 1;
          }
-@@ -1416,6 +1896,17 @@ impl App {
+@@ -1416,6 +1929,17 @@ impl App {
              self.last_title_update = Instant::now();
              if let Some(game) = &self.game {
                  let Spent { emulating, showing } = std::mem::take(&mut self.spent);
@@ -4555,7 +4625,7 @@ index 301e984..88d65fd 100644
                  log::debug!(
                      target: "zakuro::fps",
                      "{:.1} frames emulated and {shown:.1} shown a second, emulating took {emulating}, showing {showing}",
-@@ -1423,9 +1914,13 @@ impl App {
+@@ -1423,9 +1947,13 @@ impl App {
                  );
              }
              if let Some(window) = &self.window {
@@ -4572,7 +4642,30 @@ index 301e984..88d65fd 100644
                  };
                  window.set_title(&title);
              }
-@@ -1448,7 +1943,7 @@ impl App {
+@@ -1436,8 +1964,20 @@ impl App {
+         }
+ 
+         let now = Instant::now();
+-        if now < self.next_frame {
+-            std::thread::sleep(self.next_frame - now);
++        // Allow bounded preparation time when a deadline falls near the
++        // beginning of the next frame. Never change the simulation clock.
++        let wake = if paced {
++            let period = frame_time();
++            let lead = Duration::from_millis(6).min(period);
++            // A skipped frame also costs CPU time, e.g. two steps in 13.33 ms.
++            let steps = self.next_shown.saturating_duration_since(self.next_frame)
++                .as_nanos().div_ceil(period.as_nanos()).clamp(1, 8) as u32;
++            self.next_frame.min(self.next_shown - lead * steps)
++        } else {
++            self.next_frame
++        };
++        if now < wake {
++            std::thread::sleep(wake - now);
+         }
+     }
+ 
+@@ -1448,7 +1988,7 @@ impl App {
              Some(replay) => replay.input(game.frame),
              // with --focus-pad, a window in front of the game keeps the controller
              None if self.options.focus_pad && !self.focused => self.keyboard.state(),
@@ -4581,7 +4674,7 @@ index 301e984..88d65fd 100644
          };
          game.frame += 1;
          if let Some(recorder) = &mut game.recorder {
-@@ -1467,9 +1962,14 @@ impl App {
+@@ -1467,9 +2007,14 @@ impl App {
          }
          game.count_frame();
          let sound = game.system.take_audio();
@@ -4599,7 +4692,7 @@ index 301e984..88d65fd 100644
          }
          match outcome {
              FrameOutcome::Completed => {}
-@@ -1623,9 +2123,9 @@ impl App {
+@@ -1623,9 +2168,9 @@ impl App {
          match saved {
              Ok(()) => {
                  log::info!("saved the state to {} in {:?}", path.display(), started.elapsed());
@@ -4611,7 +4704,7 @@ index 301e984..88d65fd 100644
          }
          // the time it took isn't the game's to make up
          self.next_frame = Instant::now();
-@@ -1638,14 +2138,14 @@ impl App {
+@@ -1638,14 +2183,14 @@ impl App {
          let Some(game) = &mut self.game else { return };
          let loaded = std::fs::read(&path)
              .map_err(|error| match error.kind() {
@@ -4628,7 +4721,7 @@ index 301e984..88d65fd 100644
                  self.menus.menu_open = false;
                  // the overlay's line was about the memory b4, the next frame gives the one about the state
                  self.overlay_corner = None;
-@@ -1653,7 +2153,8 @@ impl App {
+@@ -1653,7 +2198,8 @@ impl App {
                      audio.clear();
                  }
              }
@@ -4638,7 +4731,7 @@ index 301e984..88d65fd 100644
          }
          self.next_frame = Instant::now();
      }
-@@ -1674,6 +2175,27 @@ impl App {
+@@ -1674,6 +2220,27 @@ impl App {
  
      /// the menus, and the actions they asked for, done
      fn interface(&mut self, event_loop: &ActiveEventLoop) -> Overlay {
@@ -4666,7 +4759,7 @@ index 301e984..88d65fd 100644
          // when the chosen slot was saved to, while the menu shows it
          let saved = self
              .menus
-@@ -1683,10 +2205,11 @@ impl App {
+@@ -1683,10 +2250,11 @@ impl App {
              .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
              .map(ago);
          let program_id = self.program_id();
@@ -4679,7 +4772,7 @@ index 301e984..88d65fd 100644
          let keyboard = self.game.as_ref().and_then(|game| game.system.keyboard_request().cloned());
          let room = self.room.as_ref().filter(|_| self.menus.multiplayer_open).map(|connection| {
              let members = connection.members();
-@@ -1848,3 +2371,25 @@ mod tests {
+@@ -1848,3 +2416,25 @@ mod tests {
          assert!(!skips_showing(false, true, true, 0), "paused");
      }
  }
