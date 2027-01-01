@@ -89,6 +89,12 @@
           }
         },
         {
+          "label": "Touch screen over the top one",
+          "set": {
+            "layout": "\"overlay\""
+          }
+        },
+        {
           "label": "Top screen only",
           "set": {
             "layout": "\"top_only\""

@@ -1344,6 +1344,69 @@ y`-jc%tu_sMyMG7cob0fivj01ZzWpGX9=x!#({qbH{+P@W^27&*9Cv^@YSKS3D1*5G
 literal 0
 HcmV?d00001
 
+diff --git a/crates/zakuro-gpu/src/backend/mod.rs b/crates/zakuro-gpu/src/backend/mod.rs
+index b60cb43..89265d4 100644
+--- a/crates/zakuro-gpu/src/backend/mod.rs
++++ b/crates/zakuro-gpu/src/backend/mod.rs
+@@ -98,6 +98,10 @@ pub enum ScreenLayout {
+     BottomOnly,
+     /// the top screen big, the bottom one small at its lower right
+     LargeTop,
++    /// the top screen alone, w/ the bottom one drawn over one of its corners
++    /// percent is its width as a share of the top screen's, 0 hides it
++    /// corner is 0 top left, 1 top right, 2 bottom left, 3 bottom right
++    Overlay { percent: u8, corner: u8 },
+ }
+ 
+ /// the orientation of both screens, north is up
+@@ -160,7 +164,7 @@ impl ScreenLayout {
+         match self {
+             ScreenLayout::Stacked => (top_width.max(320.0), 480.0),
+             ScreenLayout::SideBySide => (top_width + 320.0, 240.0),
+-            ScreenLayout::TopOnly => (top_width, 240.0),
++            ScreenLayout::TopOnly | ScreenLayout::Overlay { .. } => (top_width, 240.0),
+             ScreenLayout::BottomOnly => (320.0, 240.0),
+             ScreenLayout::LargeTop => (top_width + LARGE_TOP_BOTTOM.0 as f32, 240.0),
+         }
+@@ -223,6 +227,20 @@ pub fn layout(window_width: u32, window_height: u32, arrangement: ScreenLayout,
+             })
+         }
+         ScreenLayout::TopOnly => None,
++        // drawn after the top screen, so it lands over it
++        ScreenLayout::Overlay { percent: 0, .. } => None,
++        ScreenLayout::Overlay { percent, corner } => {
++            let (full_width, full_height) = (top_w * scale, 240.0 * scale);
++            // never taller than the top screen
++            let width = (full_width * f32::from(percent.min(100)) / 100.0).min(full_height * 4.0 / 3.0);
++            let height = width * 0.75;
++            Some(Viewport {
++                x: if corner % 2 == 0 { 0.0 } else { full_width - width },
++                y: if corner < 2 { 0.0 } else { full_height - height },
++                width,
++                height,
++            })
++        }
+         ScreenLayout::BottomOnly => Some(Viewport {
+             x: 0.0,
+             y: 0.0,
+@@ -382,6 +400,17 @@ mod tests {
+         (viewport.x, viewport.y, viewport.width, viewport.height)
+     }
+ 
++    #[test]
++    fn the_overlay_sits_in_each_corner_of_the_top_screen() {
++        let at = |percent, corner| layout(800, 480, ScreenLayout::Overlay { percent, corner }, ScreenOrientation::North, TOP_WIDTH, false);
++        for (corner, x, y) in [(0, 0.0, 0.0), (1, 600.0, 0.0), (2, 0.0, 330.0), (3, 600.0, 330.0)] {
++            let (top, bottom) = at(25, corner);
++            assert_eq!(top.map(bounds), Some((0.0, 0.0, 800.0, 480.0)));
++            assert_eq!(bottom.map(bounds), Some((x, y, 200.0, 150.0)));
++        }
++        assert!(at(0, 3).1.is_none());
++    }
++
+     #[test]
+     fn layout_keeps_the_aspect_ratio_and_centers() {
+         // a window exactly 400x480 needs no scaling or offset
 diff --git a/crates/zakuro-gpu/src/backend/vulkan.rs b/crates/zakuro-gpu/src/backend/vulkan.rs
 index 2fac461..df81517 100644
 --- a/crates/zakuro-gpu/src/backend/vulkan.rs
@@ -3013,10 +3076,10 @@ index c35a919..97217b2 100644
      }
 diff --git a/crates/zakuro/src/i18n.rs b/crates/zakuro/src/i18n.rs
 new file mode 100644
-index 0000000..28921e8
+index 0000000..d946fa1
 --- /dev/null
 +++ b/crates/zakuro/src/i18n.rs
-@@ -0,0 +1,620 @@
+@@ -0,0 +1,631 @@
 +//! local: the menus' languages, the same as the kits' setups have. English is written in the code, each string is looked up
 +//! by it in TABLE, and one missing there shows in English. The language changes at once: the menus look it up each frame.
 +
@@ -3341,6 +3404,17 @@ index 0000000..28921e8
 +    ["Top screen only", "Só a tela de cima", "Solo la pantalla superior", "Écran du haut seul", "Nur oberer Bildschirm", "Solo schermo superiore", "上画面のみ"],
 +    ["Bottom screen only", "Só a tela de baixo", "Solo la pantalla inferior", "Écran du bas seul", "Nur unterer Bildschirm", "Solo schermo inferiore", "下画面のみ"],
 +    ["Big top screen, small bottom one", "Tela de cima grande, a de baixo pequena", "Pantalla superior grande, inferior pequeña", "Grand écran du haut, petit écran du bas", "Großer oberer, kleiner unterer Bildschirm", "Schermo superiore grande, inferiore piccolo", "上画面を大きく、下画面を小さく"],
++    ["Touch screen over the top one", "Tela de toque sobre a de cima", "Pantalla táctil sobre la superior", "Écran tactile sur celui du haut", "Touchscreen über dem oberen", "Touch screen sopra quello superiore", "上画面にタッチ画面を重ねる"],
++    ["Touch screen size", "Tamanho da tela de toque", "Tamaño de la pantalla táctil", "Taille de l’écran tactile", "Größe des Touchscreens", "Dimensione del touch screen", "タッチ画面の大きさ"],
++    ["The width of the touch screen drawn over the top one, as a share of it. F8 (by default, Settings > Shortcuts) shows and hides it.", "A largura da tela de toque desenhada sobre a de cima, em proporção a ela. F8 (por padrão, Configurações > Atalhos) mostra e esconde.", "El ancho de la pantalla táctil sobre la superior, en proporción a ella. F8 (por defecto, Ajustes > Atajos) la muestra y oculta.", "La largeur de l’écran tactile posé sur celui du haut, en proportion de celui-ci. F8 (par défaut, Paramètres > Raccourcis) l’affiche ou le masque.", "Die Breite des Touchscreens über dem oberen Bildschirm, als Anteil davon. F8 (Standard, Einstellungen > Kurzbefehle) blendet ihn ein und aus.", "La larghezza del touch screen sopra quello superiore, in proporzione. F8 (predefinito, Impostazioni > Scorciatoie) lo mostra e nasconde.", "上画面に重ねるタッチ画面の幅（上画面に対する割合）。F8（初期設定。設定 > ショートカット）で表示と非表示を切り替えます。"],
++    ["Touch screen corner", "Canto da tela de toque", "Esquina de la pantalla táctil", "Coin de l’écran tactile", "Ecke des Touchscreens", "Angolo del touch screen", "タッチ画面の位置"],
++    ["The corner of the top screen the touch screen is drawn over.", "O canto da tela de cima onde a tela de toque aparece.", "La esquina de la pantalla superior donde aparece la táctil.", "Le coin de l’écran du haut où apparaît l’écran tactile.", "Die Ecke des oberen Bildschirms, in der der Touchscreen erscheint.", "L’angolo dello schermo superiore dove appare il touch screen.", "タッチ画面を表示する上画面の角。"],
++    ["Upper left", "Superior esquerdo", "Arriba a la izquierda", "En haut à gauche", "Oben links", "In alto a sinistra", "左上"],
++    ["Upper right", "Superior direito", "Arriba a la derecha", "En haut à droite", "Oben rechts", "In alto a destra", "右上"],
++    ["Lower left", "Inferior esquerdo", "Abajo a la izquierda", "En bas à gauche", "Unten links", "In basso a sinistra", "左下"],
++    ["Lower right", "Inferior direito", "Abajo a la derecha", "En bas à droite", "Unten rechts", "In basso a destra", "右下"],
++    ["Show / hide the touch screen", "Mostrar / esconder a tela de toque", "Mostrar / ocultar la pantalla táctil", "Afficher / masquer l’écran tactile", "Touchscreen ein-/ausblenden", "Mostra / nascondi il touch screen", "タッチ画面の表示／非表示"],
++    ["Pick the touch screen over the top one with the layout shortcut", "Escolha a tela de toque sobre a de cima com o atalho de layout", "Elige la táctil sobre la superior con el atajo de disposición", "Choisissez l’écran tactile sur celui du haut avec le raccourci de disposition", "Wähle den Touchscreen über dem oberen mit dem Anordnungs-Kürzel", "Scegli il touch screen sopra quello superiore con la scorciatoia di disposizione", "配置ショートカットでタッチ画面の重ね表示を選んでください"],
 +    ["0 degree", "0 graus", "0 grados", "0 degré", "0 Grad", "0 gradi", "0度"],
 +    ["90 degree", "90 graus", "90 grados", "90 degrés", "90 Grad", "90 gradi", "90度"],
 +    ["180 degree", "180 graus", "180 grados", "180 degrés", "180 Grad", "180 gradi", "180度"],
@@ -3638,7 +3712,7 @@ index 0000000..28921e8
 +    }
 +}
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..8588efe 100644
+index 301e984..81de2b2 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -5,11 +5,16 @@ mod audio;
@@ -3658,7 +3732,15 @@ index 301e984..8588efe 100644
  mod present;
  mod pro_controller;
  mod recompile;
-@@ -61,6 +66,11 @@ pub struct OverlayText {
+@@ -36,6 +41,7 @@ use library::Library;
+ use menus::{Action, Menus};
+ use present::Backend;
+ use recompile::{Job, Stage, Toolchain, Wanted};
++use zakuro_gpu::ScreenLayout;
+ use settings::{CameraSource, MicrophoneSource, Renderer, Screens, Settings};
+ 
+ pub use zakuro_core::memory::Memory;
+@@ -61,6 +67,11 @@ pub struct OverlayText {
  }
  
  /// runs the emulator like the command line says, on recompiled code linked into the program when there's some
@@ -3670,7 +3752,7 @@ index 301e984..8588efe 100644
  pub fn run(linked: Option<Linked>) {
      run_with(linked, None)
  }
-@@ -77,6 +87,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -77,6 +88,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          }
      };
      let mut settings = Settings::load();
@@ -3678,7 +3760,7 @@ index 301e984..8588efe 100644
      // the console's own number, made the first time and kept, it tells this one apart from others over local wireless
      if settings.console_id == 0 {
          use std::hash::{BuildHasher, Hasher};
-@@ -92,6 +103,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -92,11 +104,14 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          bring_saves(dir);
      }
  
@@ -3686,7 +3768,14 @@ index 301e984..8588efe 100644
      let mut app = App {
          keyboard: Keyboard::new(settings.keys.clone()),
          gamepads: gamepad::Gamepads::new(settings.pad.clone()),
-@@ -129,10 +141,11 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+         scale: options.scale.unwrap_or(settings.scale).max(1),
+         layout: settings.layout,
++        arrangement: settings.layout.screens(),
++        touch_hidden: false,
+         orientation: settings.orientation,
+         top_shape: settings.top_shape,
+         options,
+@@ -129,10 +144,11 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          shown: 0,
          spent: Spent::default(),
          paused: false,
@@ -3699,7 +3788,7 @@ index 301e984..8588efe 100644
          stop: false,
          camera: None,
          microphone: None,
-@@ -144,6 +157,14 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -144,6 +160,14 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          wireless_reboot: None,
          maximized_before_full_screen: false,
          resize_after_full_screen: false,
@@ -3714,7 +3803,7 @@ index 301e984..8588efe 100644
      };
  
      if let Some(frames) = app.options.headless {
-@@ -201,6 +222,23 @@ fn show_folder(folder: &Path) {
+@@ -201,6 +225,23 @@ fn show_folder(folder: &Path) {
      }
  }
  
@@ -3738,7 +3827,7 @@ index 301e984..8588efe 100644
  /// the system's place for a program's data
  fn default_data_dir() -> Option<PathBuf> {
      let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-@@ -215,17 +253,11 @@ fn default_data_dir() -> Option<PathBuf> {
+@@ -215,17 +256,11 @@ fn default_data_dir() -> Option<PathBuf> {
  }
  
  /// how long ago a state was saved, like a person would say it
@@ -3760,7 +3849,7 @@ index 301e984..8588efe 100644
  }
  
  /// saves Zakuro kept in the cwd b4 it had a place for them, copied there the first time, the old ones stay as they were
-@@ -356,7 +388,8 @@ struct Running {
+@@ -356,7 +391,8 @@ struct Running {
      /// played back in place of the keyboard's and the controllers', and the frames run
      replay: Option<zakuro_core::replay::Replay>,
      frame: u64,
@@ -3770,7 +3859,7 @@ index 301e984..8588efe 100644
      frames: u32,
      counting_since: Instant,
      fps: f32,
-@@ -378,7 +411,7 @@ impl Running {
+@@ -378,7 +414,7 @@ impl Running {
      }
  
      fn count_frame(&mut self) {
@@ -3779,7 +3868,17 @@ index 301e984..8588efe 100644
          let elapsed = self.counting_since.elapsed();
          if elapsed >= Duration::from_millis(500) {
              self.fps = self.frames as f32 / elapsed.as_secs_f32();
-@@ -441,14 +474,15 @@ struct App {
+@@ -420,6 +456,9 @@ struct App {
+     scale: u32,
+     /// how the screens are arranged
+     layout: Screens,
++    /// local: the arrangement on screen, and whether the overlaid touch screen was put away
++    arrangement: ScreenLayout,
++    touch_hidden: bool,
+     orientation: Orientation,
+     /// how wide the top screen shows
+     top_shape: settings::TopShape,
+@@ -441,14 +480,15 @@ struct App {
      spent: Spent,
      /// stopped w/ F1, w/o the menu
      paused: bool,
@@ -3798,7 +3897,7 @@ index 301e984..8588efe 100644
      stop: bool,
      /// what the running game's cameras were given to see, to give them another only when the settings change it
      camera: Option<(CameraSource, Option<PathBuf>)>,
-@@ -470,6 +504,21 @@ struct App {
+@@ -470,6 +510,21 @@ struct App {
      /// the layout or the scale changed while the window was full screen, which kept its size,
      /// so leaving full screen fits the window to them
      resize_after_full_screen: bool,
@@ -3820,7 +3919,7 @@ index 301e984..8588efe 100644
  }
  
  /// how long each step of the loop took, its mean and its longest
-@@ -504,6 +553,87 @@ impl std::fmt::Display for Times {
+@@ -504,6 +559,87 @@ impl std::fmt::Display for Times {
  /// one 3DS frame, about 16.71 ms
  const FRAME_TIME: Duration =
      Duration::from_nanos(zakuro_core::CYCLES_PER_FRAME * 1_000_000_000 / zakuro_core::kernel::thread::CPU_CLOCK_HZ);
@@ -3908,7 +4007,7 @@ index 301e984..8588efe 100644
  /// how far behind the schedule may fall b4 it starts over instead of running fast to catch up, after a pause say
  const CATCH_UP_LIMIT: Duration = Duration::from_millis(200);
  /// frames that may go unshown in a row while catching up
-@@ -527,9 +657,22 @@ impl ApplicationHandler for App {
+@@ -527,9 +663,22 @@ impl ApplicationHandler for App {
          }
  
          let size = self.window_size();
@@ -3932,13 +4031,14 @@ index 301e984..8588efe 100644
          }
          let renderer = self.options.renderer.unwrap_or(match self.settings.renderer {
              Renderer::Vulkan => RendererKind::Vulkan,
-@@ -546,18 +689,22 @@ impl ApplicationHandler for App {
+@@ -546,18 +695,22 @@ impl ApplicationHandler for App {
          });
          match backend {
              Ok((window, mut backend)) => {
 +                self.display_refresh = display_refresh(&window);
                  log::info!("presenting with the {} backend", backend.name());
-                 backend.set_layout(self.layout.screens());
+-                backend.set_layout(self.layout.screens());
++                backend.set_layout(self.arrangement);
                  backend.set_orientation(self.orientation.screen_orientation());
                  backend.set_top_width(self.active.top_shape.width());
                  backend.set_scaling(self.active.filter.screens(), self.active.integer_scale);
@@ -3956,7 +4056,7 @@ index 301e984..8588efe 100644
                  // the game the command line names starts on the device the presenter may lend the renderer, once there's one
                  self.start();
              }
-@@ -570,25 +717,37 @@ impl ApplicationHandler for App {
+@@ -570,25 +723,37 @@ impl ApplicationHandler for App {
  
      fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
          // Tab is fast forward while a game runs, not a key for moving the UI's focus around
@@ -3996,7 +4096,7 @@ index 301e984..8588efe 100644
                  self.blow(false);
                  self.keyboard.release();
              }
-@@ -597,6 +756,8 @@ impl ApplicationHandler for App {
+@@ -597,6 +762,8 @@ impl ApplicationHandler for App {
                      backend.resize(size.width, size.height);
                  }
              }
@@ -4005,7 +4105,7 @@ index 301e984..8588efe 100644
              WindowEvent::KeyboardInput { event, .. } => self.key(event, consumed),
              WindowEvent::MouseInput { state, button, .. } => {
                  if button == MouseButton::Left {
-@@ -619,6 +780,18 @@ impl ApplicationHandler for App {
+@@ -619,6 +786,18 @@ impl ApplicationHandler for App {
          }
      }
  
@@ -4024,7 +4124,7 @@ index 301e984..8588efe 100644
      fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
          if let Some(window) = &self.window {
              window.request_redraw();
-@@ -644,7 +817,8 @@ impl App {
+@@ -644,7 +823,8 @@ impl App {
              find_recompiled: !interpret,
              hardware_renderer: self.options.hardware_rasterizer.unwrap_or(settings.hardware_rasterizer),
              texture_packs: settings.texture_packs,
@@ -4034,7 +4134,7 @@ index 301e984..8588efe 100644
              enhancements: settings
                  .enhancements
                  .iter()
-@@ -780,7 +954,14 @@ impl App {
+@@ -780,7 +960,14 @@ impl App {
          if !notes.is_empty() {
              self.menus.message = Some(notes.join("\n\n"));
          }
@@ -4049,7 +4149,7 @@ index 301e984..8588efe 100644
          // the new game's cameras see what the settings say, and it plays in the room the player's in
          self.camera = None;
          self.apply_camera();
-@@ -790,6 +971,7 @@ impl App {
+@@ -790,6 +977,7 @@ impl App {
          // nothing left open holds the game back
          self.menus.menu_open = false;
          self.menus.settings_open = false;
@@ -4057,7 +4157,7 @@ index 301e984..8588efe 100644
          self.menus.game_settings = None;
          self.keyboard.release();
          self.paused = false;
-@@ -828,10 +1010,29 @@ impl App {
+@@ -828,10 +1016,29 @@ impl App {
      fn key(&mut self, event: KeyEvent, consumed: bool) {
          let pressed = event.state == ElementState::Pressed;
          let PhysicalKey::Code(code) = event.physical_key else { return };
@@ -4087,7 +4187,7 @@ index 301e984..8588efe 100644
          // a binding waiting for a key takes it, Escape leaves it as it was
          if let (true, Some(index)) = (pressed, self.menus.rebinding) {
              self.menus.rebinding = None;
-@@ -843,35 +1044,47 @@ impl App {
+@@ -843,35 +1050,47 @@ impl App {
              }
              return;
          }
@@ -4152,7 +4252,7 @@ index 301e984..8588efe 100644
              self.blow(pressed);
          }
          // letting go always gets thru, so no button stays held
-@@ -882,17 +1095,184 @@ impl App {
+@@ -882,17 +1101,200 @@ impl App {
  
      /// takes in the controllers' buttons, a binding waiting for one takes it, and Home opens and closes the menu over the game
      fn poll_gamepads(&mut self) {
@@ -4326,22 +4426,47 @@ index 301e984..8588efe 100644
 +                };
 +                self.menus.toast = Some((i18n::tr(text).to_owned(), Instant::now()));
 +            }
-+            ShortcutAction::Layout => self.set_layout(self.active.layout.next()),
++            ShortcutAction::Layout => {
++                self.touch_hidden = false;
++                self.set_layout(self.active.layout.next());
+             }
 +            // local: saving the game's textures, on and off while playing
 +            ShortcutAction::TextureDump if self.game.is_some() => {
 +                self.settings.dump_textures = !self.settings.dump_textures;
 +                self.apply_settings();
 +                let text = if self.settings.dump_textures { "Texture dump on" } else { "Texture dump off" };
 +                self.menus.toast = Some((i18n::tr(text).to_owned(), Instant::now()));
-             }
++            }
 +            ShortcutAction::Fullscreen => self.toggle_fullscreen(),
++            // from the top screen alone it brings the overlay up, over it it hides and shows
++            ShortcutAction::ToggleTouch if self.game.is_some() => match self.active.layout {
++                Screens::Overlay => {
++                    self.touch_hidden = !self.touch_hidden;
++                    self.apply_layout();
++                    self.touch();
++                }
++                Screens::TopOnly => {
++                    self.touch_hidden = false;
++                    self.set_layout(Screens::Overlay);
++                }
++                _ => self.menus.toast = Some((i18n::tr("Pick the touch screen over the top one with the layout shortcut").to_owned(), Instant::now())),
++            },
 +            _ => {}
          }
 +        false
      }
  
      /// is the pointer busy w/ something other than the game
-@@ -951,6 +1331,11 @@ impl App {
+@@ -904,7 +1306,7 @@ impl App {
+     fn touch(&mut self) {
+         let Some(window) = &self.window else { return };
+         let size = window.inner_size();
+-        let (_, bottom) = layout(size.width, size.height, self.layout.screens(), self.orientation.screen_orientation(), self.top_shape.width(), self.active.integer_scale);
++        let (_, bottom) = layout(size.width, size.height, self.arrangement, self.orientation.screen_orientation(), self.top_shape.width(), self.active.integer_scale);
+         // w/ the top screen alone there's nothing to touch
+         let Some(bottom) = bottom else {
+             self.keyboard.touch(None);
+@@ -951,6 +1353,11 @@ impl App {
                  self.resize_after_full_screen = false;
              }
              window.set_fullscreen((!full).then_some(Fullscreen::Borderless(None)));
@@ -4353,7 +4478,7 @@ index 301e984..8588efe 100644
              // the layout may have changed meanwhile, full screen kept the window's size thru it
              // a window maximized b4 comes back maximized, resizing it would take it out of that
              if full && self.resize_after_full_screen && !self.maximized_before_full_screen {
-@@ -970,8 +1355,11 @@ impl App {
+@@ -970,8 +1377,11 @@ impl App {
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
          if let Some(game) = &mut self.game {
@@ -4367,7 +4492,7 @@ index 301e984..8588efe 100644
                  log::info!("frame interpolation {}", if on { "on" } else { "off" });
              }
              // games read the 3D slider every frame
-@@ -986,6 +1374,63 @@ impl App {
+@@ -986,6 +1396,63 @@ impl App {
          self.gamepads.set_buttons(self.settings.pad.clone());
          self.apply_volume();
          self.apply_layout();
@@ -4431,17 +4556,47 @@ index 301e984..8588efe 100644
      }
  
      /// gives the running game's cameras what the settings say they see, when it isn't what they have
-@@ -1042,6 +1487,8 @@ impl App {
+@@ -1042,6 +1509,16 @@ impl App {
              backend.set_top_width(self.active.top_shape.width());
              backend.set_scaling(self.active.filter.screens(), self.active.integer_scale);
              backend.set_stereo(self.active.stereo());
 +            // local
 +            backend.set_vsync(self.settings.vsync, self.settings.vsync_classic);
++        }
++        // the overlaid touch screen's size, corner and hiding change nothing about the window
++        let arrangement = self.arrangement_for(self.active.layout);
++        if arrangement != self.arrangement {
++            self.arrangement = arrangement;
++            if let Some(backend) = &mut self.backend {
++                backend.set_layout(arrangement);
++            }
          }
          let scale = if self.options.scale.is_none() { self.active.scale.max(1) } else { self.scale };
          if scale != self.scale || self.active.layout != self.layout || self.active.orientation != self.orientation || self.active.top_shape != self.top_shape {
-@@ -1066,6 +1513,9 @@ impl App {
+@@ -1050,7 +1527,7 @@ impl App {
+             self.orientation = self.active.orientation;
+             self.top_shape = self.active.top_shape;
+             if let Some(backend) = &mut self.backend {
+-                backend.set_layout(self.layout.screens());
++                backend.set_layout(self.arrangement);
+                 backend.set_orientation(self.orientation.screen_orientation());
+             }
+             // a full screen or maximized window keeps its size, resizing it would take it out of that, full screen fits it on leaving
+@@ -1064,8 +1541,22 @@ impl App {
+         }
+     }
  
++    /// local: a layout as the presenter takes it, the overlay w/ its size and corner
++    fn arrangement_for(&self, layout: Screens) -> ScreenLayout {
++        match layout {
++            Screens::Overlay => ScreenLayout::Overlay {
++                percent: if self.touch_hidden { 0 } else { self.active.touch_size.clamp(10, 60) },
++                corner: self.active.touch_corner as u8,
++            },
++            other => other.screens(),
++        }
++    }
++
      /// the window size that fits the screens at the chosen scale
      fn window_size(&self) -> winit::dpi::Size {
 +        if let Some((width, height)) = self.window_fixed {
@@ -4450,7 +4605,7 @@ index 301e984..8588efe 100644
          let (width, height) = self.layout.screens().size(self.top_shape.width());
          let (width, height) = match self.orientation.screen_orientation().is_portrait() {
              true => (height, width),
-@@ -1269,7 +1719,13 @@ impl App {
+@@ -1269,7 +1760,13 @@ impl App {
              Action::CopyReport => {
                  if let (Some(game), Some(gui)) = (&self.game, &self.gui) {
                      gui.ctx.copy_text(report::text(&game.name, &game.system));
@@ -4465,7 +4620,7 @@ index 301e984..8588efe 100644
                  }
              }
              Action::Cheat(index, on) => {
-@@ -1321,6 +1777,25 @@ impl App {
+@@ -1321,6 +1818,25 @@ impl App {
                      }
                  }
              }
@@ -4491,7 +4646,7 @@ index 301e984..8588efe 100644
              Action::Quit => event_loop.exit(),
              Action::Settings => self.apply_settings(),
              Action::Keyboard(text, button) => {
-@@ -1353,24 +1828,20 @@ impl App {
+@@ -1353,24 +1869,20 @@ impl App {
          // a game waiting on its keyboard waits for the user, not running
          let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
          let playing = self.game.is_some() && !self.paused && !self.menus.over_game() && !typing;
@@ -4526,7 +4681,7 @@ index 301e984..8588efe 100644
                  self.next_frame = Instant::now();
              }
          }
-@@ -1383,29 +1854,71 @@ impl App {
+@@ -1383,29 +1895,71 @@ impl App {
              audio.hold();
          }
  
@@ -4607,7 +4762,7 @@ index 301e984..8588efe 100644
              self.spent.showing.add(start.elapsed());
              self.shown += 1;
          }
-@@ -1416,6 +1929,17 @@ impl App {
+@@ -1416,6 +1970,17 @@ impl App {
              self.last_title_update = Instant::now();
              if let Some(game) = &self.game {
                  let Spent { emulating, showing } = std::mem::take(&mut self.spent);
@@ -4625,7 +4780,7 @@ index 301e984..8588efe 100644
                  log::debug!(
                      target: "zakuro::fps",
                      "{:.1} frames emulated and {shown:.1} shown a second, emulating took {emulating}, showing {showing}",
-@@ -1423,9 +1947,13 @@ impl App {
+@@ -1423,9 +1988,13 @@ impl App {
                  );
              }
              if let Some(window) = &self.window {
@@ -4642,7 +4797,7 @@ index 301e984..8588efe 100644
                  };
                  window.set_title(&title);
              }
-@@ -1436,8 +1964,20 @@ impl App {
+@@ -1436,8 +2005,20 @@ impl App {
          }
  
          let now = Instant::now();
@@ -4665,7 +4820,7 @@ index 301e984..8588efe 100644
          }
      }
  
-@@ -1448,7 +1988,7 @@ impl App {
+@@ -1448,7 +2029,7 @@ impl App {
              Some(replay) => replay.input(game.frame),
              // with --focus-pad, a window in front of the game keeps the controller
              None if self.options.focus_pad && !self.focused => self.keyboard.state(),
@@ -4674,7 +4829,7 @@ index 301e984..8588efe 100644
          };
          game.frame += 1;
          if let Some(recorder) = &mut game.recorder {
-@@ -1467,9 +2007,14 @@ impl App {
+@@ -1467,9 +2048,14 @@ impl App {
          }
          game.count_frame();
          let sound = game.system.take_audio();
@@ -4692,7 +4847,7 @@ index 301e984..8588efe 100644
          }
          match outcome {
              FrameOutcome::Completed => {}
-@@ -1623,9 +2168,9 @@ impl App {
+@@ -1623,9 +2209,9 @@ impl App {
          match saved {
              Ok(()) => {
                  log::info!("saved the state to {} in {:?}", path.display(), started.elapsed());
@@ -4704,7 +4859,7 @@ index 301e984..8588efe 100644
          }
          // the time it took isn't the game's to make up
          self.next_frame = Instant::now();
-@@ -1638,14 +2183,14 @@ impl App {
+@@ -1638,14 +2224,14 @@ impl App {
          let Some(game) = &mut self.game else { return };
          let loaded = std::fs::read(&path)
              .map_err(|error| match error.kind() {
@@ -4721,7 +4876,7 @@ index 301e984..8588efe 100644
                  self.menus.menu_open = false;
                  // the overlay's line was about the memory b4, the next frame gives the one about the state
                  self.overlay_corner = None;
-@@ -1653,7 +2198,8 @@ impl App {
+@@ -1653,7 +2239,8 @@ impl App {
                      audio.clear();
                  }
              }
@@ -4731,7 +4886,7 @@ index 301e984..8588efe 100644
          }
          self.next_frame = Instant::now();
      }
-@@ -1674,6 +2220,27 @@ impl App {
+@@ -1674,6 +2261,27 @@ impl App {
  
      /// the menus, and the actions they asked for, done
      fn interface(&mut self, event_loop: &ActiveEventLoop) -> Overlay {
@@ -4759,7 +4914,7 @@ index 301e984..8588efe 100644
          // when the chosen slot was saved to, while the menu shows it
          let saved = self
              .menus
-@@ -1683,10 +2250,11 @@ impl App {
+@@ -1683,10 +2291,11 @@ impl App {
              .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
              .map(ago);
          let program_id = self.program_id();
@@ -4772,7 +4927,7 @@ index 301e984..8588efe 100644
          let keyboard = self.game.as_ref().and_then(|game| game.system.keyboard_request().cloned());
          let room = self.room.as_ref().filter(|_| self.menus.multiplayer_open).map(|connection| {
              let members = connection.members();
-@@ -1848,3 +2416,25 @@ mod tests {
+@@ -1848,3 +2457,25 @@ mod tests {
          assert!(!skips_showing(false, true, true, 0), "paused");
      }
  }
@@ -5296,10 +5451,10 @@ index 8a5163d..6253371 100644
 +    }
 +}
 diff --git a/crates/zakuro/src/menus.rs b/crates/zakuro/src/menus.rs
-index d3478f8..bac2de7 100644
+index d3478f8..b57b87e 100644
 --- a/crates/zakuro/src/menus.rs
 +++ b/crates/zakuro/src/menus.rs
-@@ -9,6 +9,8 @@ use winit::keyboard::KeyCode;
+@@ -9,10 +9,12 @@ use winit::keyboard::KeyCode;
  use zakuro_core::services::keyboard::Request;
  
  use crate::library::{Game, Library, ICON_SIZE};
@@ -5308,6 +5463,11 @@ index d3478f8..bac2de7 100644
  use crate::recompile::{Job, Stage, Wanted};
  use crate::gamepad::button_name;
  use crate::settings::{
+-    game_key, CameraSource, Filter, GameSettings, Keys, Language, MicrophoneSource, Orientation, PadButtons, Renderer, Screens, Settings, Stereo3d, TopShape,
++    game_key, CameraSource, Filter, GameSettings, Keys, Language, MicrophoneSource, Orientation, PadButtons, Renderer, Screens, Settings, Stereo3d, TopShape, TouchCorner,
+ };
+ 
+ /// what the user asked for
 @@ -63,6 +65,12 @@ pub enum Action {
      ReloadCheats,
      /// show the cheats folder (no judgment)
@@ -6012,7 +6172,7 @@ index d3478f8..bac2de7 100644
          }
          if *settings != before {
              actions.push(Action::Settings);
-@@ -855,6 +971,246 @@ impl Menus {
+@@ -855,6 +971,251 @@ impl Menus {
          actions
      }
  
@@ -6110,6 +6270,11 @@ index d3478f8..bac2de7 100644
 +        look::section(ui, "Screens");
 +        let options: Vec<(Screens, &str)> = Screens::ALL.iter().map(|&layout| (layout, layout.name())).collect();
 +        look::row(ui, help, "Layout", "a shortcut switches it while playing", "How the top and bottom screens are arranged in the window. F9 (by default, Settings > Shortcuts) switches the layout.", |ui| look::pick(ui, &mut settings.layout, &options));
++        look::row(ui, help, "Touch screen size", "", "The width of the touch screen drawn over the top one, as a share of it. F8 (by default, Settings > Shortcuts) shows and hides it.", |ui| {
++            ui.add(egui::Slider::new(&mut settings.touch_size, 10..=60).suffix("%"));
++        });
++        let options: Vec<(TouchCorner, &str)> = TouchCorner::ALL.iter().map(|&corner| (corner, corner.name())).collect();
++        look::row(ui, help, "Touch screen corner", "", "The corner of the top screen the touch screen is drawn over.", |ui| look::pick(ui, &mut settings.touch_corner, &options));
 +        let options: Vec<(Orientation, &str)> = Orientation::ALL.iter().map(|&o| (o, o.name())).collect();
 +        look::row(ui, help, "Rotation", "", "Turns the screens, for monitors on their side.", |ui| look::pick(ui, &mut settings.orientation, &options));
 +        let options: Vec<(TopShape, &str)> = TopShape::ALL.iter().map(|&shape| (shape, shape.name())).collect();
@@ -6259,7 +6424,7 @@ index d3478f8..bac2de7 100644
      /// the window of what a game has of its own, when open
      pub fn game_settings(&mut self, ctx: &egui::Context, settings: &mut Settings) -> Vec<Action> {
          let mut actions = Vec::new();
-@@ -892,7 +1248,7 @@ impl Menus {
+@@ -892,7 +1253,7 @@ impl Menus {
                  own(ui, &mut game.language, &general.language, language);
                  own(ui, &mut game.recompiled, &general.recompiled, code);
                  ui.separator();
@@ -6268,7 +6433,7 @@ index d3478f8..bac2de7 100644
                  if ui.add_enabled(game != GameSettings::default(), egui::Button::new("Follow the general settings in everything")).clicked() {
                      game = GameSettings::default();
                  }
-@@ -992,11 +1348,11 @@ impl Menus {
+@@ -992,11 +1353,11 @@ impl Menus {
                  egui::ScrollArea::vertical().max_height(room).show(ui, |ui| ui.label(text.as_str()));
                  ui.horizontal(|ui| {
                      if let Some((_, report)) = self.report.as_ref().filter(|(about, _)| *about == text) {
@@ -6282,7 +6447,7 @@ index d3478f8..bac2de7 100644
                          self.message = None;
                          self.report = None;
                      }
-@@ -1008,6 +1364,121 @@ impl Menus {
+@@ -1008,6 +1369,121 @@ impl Menus {
  /// a row of a game's own settings
  /// ticked, the game has a value of its own, starting from the general one
  /// unticked, it follows the general one, which shows greyed out
@@ -6404,7 +6569,7 @@ index d3478f8..bac2de7 100644
  fn own<T: Clone>(ui: &mut egui::Ui, own: &mut Option<T>, general: &T, row: impl FnOnce(&mut egui::Ui, &mut T)) {
      ui.horizontal(|ui| {
          let mut ticked = own.is_some();
-@@ -1130,7 +1601,7 @@ pub fn corner(ctx: &egui::Context, text: &str) {
+@@ -1130,7 +1606,7 @@ pub fn corner(ctx: &egui::Context, text: &str) {
          .interactable(false)
          .show(ctx, |ui| {
              egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -6413,7 +6578,7 @@ index d3478f8..bac2de7 100644
              });
          });
  }
-@@ -1206,6 +1677,7 @@ mod tests {
+@@ -1206,6 +1682,7 @@ mod tests {
      #[test]
      fn the_settings_fit_a_short_screen() {
          let ctx = egui::Context::default();
@@ -6421,7 +6586,7 @@ index d3478f8..bac2de7 100644
          let mut menus = Menus { settings_open: true, ..Menus::default() };
          let mut settings = Settings::default();
          let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 360.0));
-@@ -1303,3 +1775,129 @@ mod tests {
+@@ -1303,3 +1780,129 @@ mod tests {
          assert_eq!(key_name(KeyCode::Enter), "Enter");
      }
  }
@@ -6785,10 +6950,64 @@ index becb927..69e38f9 100644
      let _ = std::fs::create_dir_all(dir);
      let _ = std::fs::rename(&path, dir.join("zakuro.previous.log"));
 diff --git a/crates/zakuro/src/settings.rs b/crates/zakuro/src/settings.rs
-index 5f8d429..5c20f9f 100644
+index 5f8d429..457f7f4 100644
 --- a/crates/zakuro/src/settings.rs
 +++ b/crates/zakuro/src/settings.rs
-@@ -430,6 +430,12 @@ pub struct PadButtons {
+@@ -26,10 +26,35 @@ pub enum Screens {
+     TopOnly,
+     BottomOnly,
+     LargeTop,
++    Overlay,
++}
++
++/// local: the corner of the top screen the touch screen is drawn over
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
++#[serde(rename_all = "snake_case")]
++pub enum TouchCorner {
++    TopLeft,
++    TopRight,
++    BottomLeft,
++    #[default]
++    BottomRight,
++}
++
++impl TouchCorner {
++    pub const ALL: [TouchCorner; 4] = [TouchCorner::TopLeft, TouchCorner::TopRight, TouchCorner::BottomLeft, TouchCorner::BottomRight];
++
++    pub fn name(self) -> &'static str {
++        match self {
++            TouchCorner::TopLeft => "Upper left",
++            TouchCorner::TopRight => "Upper right",
++            TouchCorner::BottomLeft => "Lower left",
++            TouchCorner::BottomRight => "Lower right",
++        }
++    }
+ }
+ 
+ impl Screens {
+-    pub const ALL: [Screens; 5] = [Screens::Stacked, Screens::SideBySide, Screens::LargeTop, Screens::TopOnly, Screens::BottomOnly];
++    pub const ALL: [Screens; 6] = [Screens::Stacked, Screens::SideBySide, Screens::LargeTop, Screens::Overlay, Screens::TopOnly, Screens::BottomOnly];
+ 
+     pub fn name(self) -> &'static str {
+         match self {
+@@ -38,6 +63,7 @@ impl Screens {
+             Screens::TopOnly => "Top screen only",
+             Screens::BottomOnly => "Bottom screen only",
+             Screens::LargeTop => "Big top screen, small bottom one",
++            Screens::Overlay => "Touch screen over the top one",
+         }
+     }
+ 
+@@ -48,6 +74,8 @@ impl Screens {
+             Screens::TopOnly => ScreenLayout::TopOnly,
+             Screens::BottomOnly => ScreenLayout::BottomOnly,
+             Screens::LargeTop => ScreenLayout::LargeTop,
++            // the size and corner come from the settings, see App::arrangement
++            Screens::Overlay => ScreenLayout::Overlay { percent: 25, corner: 3 },
+         }
+     }
+ 
+@@ -430,6 +458,12 @@ pub struct PadButtons {
      pub right: Button,
      pub zl: Button,
      pub zr: Button,
@@ -6801,7 +7020,7 @@ index 5f8d429..5c20f9f 100644
  }
  
  impl Default for PadButtons {
-@@ -449,6 +455,9 @@ impl Default for PadButtons {
+@@ -449,6 +483,9 @@ impl Default for PadButtons {
              right: Button::DPadRight,
              zl: Button::LeftTrigger2,
              zr: Button::RightTrigger2,
@@ -6811,7 +7030,7 @@ index 5f8d429..5c20f9f 100644
          }
      }
  }
-@@ -474,6 +483,17 @@ impl PadButtons {
+@@ -474,6 +511,17 @@ impl PadButtons {
          ]
      }
  
@@ -6829,7 +7048,7 @@ index 5f8d429..5c20f9f 100644
      /// each of the console's buttons and the controller button it's on
      pub fn map(&self) -> [(PadState, Button); 14] {
          [
-@@ -495,6 +515,168 @@ impl PadButtons {
+@@ -495,6 +543,175 @@ impl PadButtons {
      }
  }
  
@@ -6867,10 +7086,11 @@ index 5f8d429..5c20f9f 100644
 +    TextureDump,
 +    Fullscreen,
 +    Blow,
++    ToggleTouch,
 +}
 +
 +impl ShortcutAction {
-+    pub const ALL: [ShortcutAction; 10] = [
++    pub const ALL: [ShortcutAction; 11] = [
 +        ShortcutAction::Menu,
 +        ShortcutAction::SaveState,
 +        ShortcutAction::NextSlot,
@@ -6881,6 +7101,7 @@ index 5f8d429..5c20f9f 100644
 +        ShortcutAction::TextureDump,
 +        ShortcutAction::Fullscreen,
 +        ShortcutAction::Blow,
++        ShortcutAction::ToggleTouch,
 +    ];
 +
 +    pub fn name(self) -> &'static str {
@@ -6895,6 +7116,7 @@ index 5f8d429..5c20f9f 100644
 +            ShortcutAction::TextureDump => "Texture dump on / off",
 +            ShortcutAction::Fullscreen => "Fullscreen",
 +            ShortcutAction::Blow => "Blow into the mic, held",
++            ShortcutAction::ToggleTouch => "Show / hide the touch screen",
 +        }
 +    }
 +}
@@ -6913,6 +7135,7 @@ index 5f8d429..5c20f9f 100644
 +    pub texture_dump: Shortcut,
 +    pub fullscreen: Shortcut,
 +    pub blow: Shortcut,
++    pub toggle_touch: Shortcut,
 +}
 +
 +impl Default for Shortcuts {
@@ -6928,6 +7151,7 @@ index 5f8d429..5c20f9f 100644
 +            texture_dump: Shortcut::new(Some(KeyCode::F10), &[]),
 +            fullscreen: Shortcut::new(Some(KeyCode::F11), &[]),
 +            blow: Shortcut::new(Some(KeyCode::KeyM), &[]),
++            toggle_touch: Shortcut::new(Some(KeyCode::F8), &[]),
 +        }
 +    }
 +}
@@ -6945,6 +7169,7 @@ index 5f8d429..5c20f9f 100644
 +            ShortcutAction::TextureDump => &self.texture_dump,
 +            ShortcutAction::Fullscreen => &self.fullscreen,
 +            ShortcutAction::Blow => &self.blow,
++            ShortcutAction::ToggleTouch => &self.toggle_touch,
 +        }
 +    }
 +
@@ -6960,6 +7185,7 @@ index 5f8d429..5c20f9f 100644
 +            ShortcutAction::TextureDump => &mut self.texture_dump,
 +            ShortcutAction::Fullscreen => &mut self.fullscreen,
 +            ShortcutAction::Blow => &mut self.blow,
++            ShortcutAction::ToggleTouch => &mut self.toggle_touch,
 +        }
 +    }
 +
@@ -6998,7 +7224,18 @@ index 5f8d429..5c20f9f 100644
  /// what a game has of its own over the general settings, each one left out follows them
  #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
  #[serde(default)]
-@@ -572,6 +754,9 @@ pub struct Settings {
+@@ -545,6 +762,10 @@ pub struct Settings {
+     pub scale: u32,
+     #[serde(deserialize_with = "or_default")]
+     pub layout: Screens,
++    /// local: the overlaid touch screen's width, percent of the top screen's
++    pub touch_size: u8,
++    #[serde(deserialize_with = "or_default")]
++    pub touch_corner: TouchCorner,
+     #[serde(deserialize_with = "or_default")]
+     pub orientation: Orientation,
+     /// how the screens' pixels look scaled up
+@@ -572,6 +793,9 @@ pub struct Settings {
      pub background_opacity: f32,
      pub keys: Keys,
      pub pad: PadButtons,
@@ -7008,7 +7245,7 @@ index 5f8d429..5c20f9f 100644
      /// the enhancements turned on, by name, for each game by its title id
      pub enhancements: std::collections::BTreeMap<String, Vec<String>>,
      /// what each game has of its own, by its title id
-@@ -591,6 +776,32 @@ pub struct Settings {
+@@ -591,6 +815,32 @@ pub struct Settings {
      pub room_address: String,
      pub room_name: String,
      pub room_port: u16,
@@ -7041,7 +7278,16 @@ index 5f8d429..5c20f9f 100644
  }
  
  impl Default for Settings {
-@@ -620,6 +831,7 @@ impl Default for Settings {
+@@ -606,6 +856,8 @@ impl Default for Settings {
+             recompiled: true,
+             scale: 2,
+             layout: Screens::Stacked,
++            touch_size: 25,
++            touch_corner: TouchCorner::BottomRight,
+             orientation: Orientation::North,
+             filter: Filter::Smooth,
+             integer_scale: false,
+@@ -620,6 +872,7 @@ impl Default for Settings {
              background_opacity: 0.35,
              keys: Keys::default(),
              pad: PadButtons::default(),
@@ -7049,7 +7295,7 @@ index 5f8d429..5c20f9f 100644
              enhancements: std::collections::BTreeMap::new(),
              per_game: std::collections::BTreeMap::new(),
              camera: CameraSource::Webcam,
-@@ -630,6 +842,19 @@ impl Default for Settings {
+@@ -630,6 +883,19 @@ impl Default for Settings {
              room_address: String::new(),
              room_name: String::new(),
              room_port: zakuro_core::room::DEFAULT_PORT,
@@ -7069,7 +7315,7 @@ index 5f8d429..5c20f9f 100644
          }
      }
  }
-@@ -651,7 +876,8 @@ impl GameSettings {
+@@ -651,7 +917,8 @@ impl GameSettings {
          settings.hardware_rasterizer = self.hardware_rasterizer.unwrap_or(settings.hardware_rasterizer);
          settings.resolution = self.resolution.unwrap_or(settings.resolution);
          settings.texture_packs = self.texture_packs.unwrap_or(settings.texture_packs);
@@ -7079,7 +7325,7 @@ index 5f8d429..5c20f9f 100644
          settings.scale = self.scale.unwrap_or(settings.scale);
          settings.layout = self.layout.unwrap_or(settings.layout);
          settings.orientation = self.orientation.unwrap_or(settings.orientation);
-@@ -703,7 +929,7 @@ impl Settings {
+@@ -703,7 +970,7 @@ impl Settings {
      pub fn load() -> Settings {
          let Some(path) = path() else { return Settings::default() };
          match std::fs::read_to_string(&path) {
@@ -7088,7 +7334,7 @@ index 5f8d429..5c20f9f 100644
                  // kept aside, the next save would write over it
                  let aside = path.with_extension("toml.bad");
                  let _ = std::fs::copy(&path, &aside);
-@@ -714,6 +940,14 @@ impl Settings {
+@@ -714,6 +981,14 @@ impl Settings {
          }
      }
  
@@ -7103,7 +7349,7 @@ index 5f8d429..5c20f9f 100644
      pub fn save(&self) {
          let Some(path) = path() else { return };
          let written = toml::to_string_pretty(self)
-@@ -829,4 +1063,22 @@ mod tests {
+@@ -829,4 +1104,22 @@ mod tests {
          }
          assert_eq!(layout, Screens::Stacked);
      }
