@@ -11,7 +11,7 @@ static const Text languages[] = {
         L"Nenhum compilador C encontrado. Escolha o clang.exe, gcc.exe ou zig.exe.",
         {L"Jogo  (.cci / .3ds decriptado)", L"Compilador C  (clang / gcc / zig)", L"Pasta de instalação"},
         {L"Escolha a sua cópia decriptada do jogo (.cci ou .3ds).", L"", L"Escolha a pasta de instalação."},
-        {L"Verificando o jogo e o compilador", L"Copiando o programa e o jogo", L"Recompilando o jogo", L"Instalando o código", L"Organizando os arquivos"}
+        {L"Verificando o jogo e o compilador", L"Copiando o programa", L"Recompilando o jogo", L"Instalando o código", L"Organizando os arquivos"}
     },
     {
         L"en", L"English", L"Setup  ·  Dragon Quest VIII - Journey of the Cursed King", L"Language", L"Files and folders", L"Browse", L"Keep build files (about 1 GB)", L"Build log", L"Copy", L"Copied", L"Install", L"Play", L"Open folder", L"Ready to install", L"Installing…", L"Installation complete", L"Installation failed. Check the log.", L"Stop installation and close?", L"Path too long.", L"Waiting for installation to start.", L"empty: Zig will be used",
@@ -19,7 +19,7 @@ static const Text languages[] = {
         L"No C compiler found. Choose clang.exe, gcc.exe or zig.exe.",
         {L"Game  (decrypted .cci / .3ds)", L"C compiler  (clang / gcc / zig)", L"Install folder"},
         {L"Choose your decrypted copy of the game (.cci or .3ds).", L"", L"Choose the install folder."},
-        {L"Checking the game and the compiler", L"Copying the program and the game", L"Recompiling the game", L"Installing the code", L"Cleaning up"}
+        {L"Checking the game and the compiler", L"Copying the program", L"Recompiling the game", L"Installing the code", L"Cleaning up"}
     },
     {
         L"es", L"Español", L"Instalación  ·  Dragon Quest VIII - Journey of the Cursed King", L"Idioma", L"Archivos y carpetas", L"Buscar", L"Conservar los archivos de compilación (aprox. 1 GB)", L"Registro", L"Copiar", L"Copiado", L"Instalar", L"Jugar", L"Abrir carpeta", L"Listo para instalar", L"Instalando…", L"Instalación completada", L"Error de instalación. Revisa el registro.", L"¿Detener la instalación y cerrar?", L"Ruta demasiado larga.", L"Esperando el inicio de la instalación.", L"vacío: se usará Zig",
@@ -27,7 +27,7 @@ static const Text languages[] = {
         L"No se encontró ningún compilador de C. Elige clang.exe, gcc.exe o zig.exe.",
         {L"Juego  (.cci / .3ds descifrado)", L"Compilador de C  (clang / gcc / zig)", L"Carpeta de instalación"},
         {L"Elige tu copia descifrada del juego (.cci o .3ds).", L"", L"Elige la carpeta de instalación."},
-        {L"Comprobando el juego y el compilador", L"Copiando el programa y el juego", L"Recompilando el juego", L"Instalando el código", L"Ordenando los archivos"}
+        {L"Comprobando el juego y el compilador", L"Copiando el programa", L"Recompilando el juego", L"Instalando el código", L"Ordenando los archivos"}
     },
     {
         L"fr", L"Français", L"Installation  ·  Dragon Quest VIII - Journey of the Cursed King", L"Langue", L"Fichiers et dossiers", L"Parcourir", L"Garder les fichiers de compilation (environ 1 Go)", L"Journal", L"Copier", L"Copié", L"Installer", L"Jouer", L"Ouvrir le dossier", L"Prêt pour l’installation", L"Installation…", L"Installation terminée", L"Échec de l’installation. Consultez le journal.", L"Arrêter l’installation et fermer la fenêtre ?", L"Chemin trop long.", L"En attente du début de l’installation.", L"vide : Zig sera utilisé",
@@ -35,7 +35,7 @@ static const Text languages[] = {
         L"Aucun compilateur C trouvé. Choisissez clang.exe, gcc.exe ou zig.exe.",
         {L"Jeu  (.cci / .3ds déchiffré)", L"Compilateur C  (clang / gcc / zig)", L"Dossier d’installation"},
         {L"Choisissez votre copie déchiffrée du jeu (.cci ou .3ds).", L"", L"Choisissez le dossier d’installation."},
-        {L"Vérification du jeu et du compilateur", L"Copie du programme et du jeu", L"Recompilation du jeu", L"Installation du code", L"Rangement des fichiers"}
+        {L"Vérification du jeu et du compilateur", L"Copie du programme", L"Recompilation du jeu", L"Installation du code", L"Rangement des fichiers"}
     },
     {
         L"de", L"Deutsch", L"Installation  ·  Dragon Quest VIII - Journey of the Cursed King", L"Sprache", L"Dateien und Ordner", L"Suchen", L"Build-Dateien behalten (etwa 1 GB)", L"Protokoll", L"Kopieren", L"Kopiert", L"Installieren", L"Spielen", L"Ordner öffnen", L"Bereit zur Installation", L"Installation läuft…", L"Installation abgeschlossen", L"Installation fehlgeschlagen. Protokoll prüfen.", L"Installation abbrechen und Fenster schließen?", L"Pfad zu lang.", L"Warten auf den Start der Installation.", L"leer: Zig wird verwendet",
@@ -43,7 +43,7 @@ static const Text languages[] = {
         L"Kein C-Compiler gefunden. Wähle clang.exe, gcc.exe oder zig.exe.",
         {L"Spiel  (entschlüsselte .cci / .3ds)", L"C-Compiler  (clang / gcc / zig)", L"Installationsordner"},
         {L"Wähle deine entschlüsselte Kopie des Spiels (.cci oder .3ds).", L"", L"Wähle den Installationsordner."},
-        {L"Spiel und Compiler werden geprüft", L"Programm und Spiel werden kopiert", L"Spiel wird neu kompiliert", L"Code wird installiert", L"Dateien werden aufgeräumt"}
+        {L"Spiel und Compiler werden geprüft", L"Programm wird kopiert", L"Spiel wird neu kompiliert", L"Code wird installiert", L"Dateien werden aufgeräumt"}
     },
     {
         L"it", L"Italiano", L"Installazione  ·  Dragon Quest VIII - Journey of the Cursed King", L"Lingua", L"File e cartelle", L"Sfoglia", L"Conserva i file di compilazione (circa 1 GB)", L"Registro", L"Copia", L"Copiato", L"Installa", L"Gioca", L"Apri cartella", L"Pronto per l’installazione", L"Installazione…", L"Installazione completata", L"Installazione non riuscita. Controlla il registro.", L"Interrompere l’installazione e chiudere?", L"Percorso troppo lungo.", L"In attesa dell’inizio dell’installazione.", L"vuoto: verrà usato Zig",
@@ -51,7 +51,7 @@ static const Text languages[] = {
         L"Nessun compilatore C trovato. Scegli clang.exe, gcc.exe o zig.exe.",
         {L"Gioco  (.cci / .3ds decrittato)", L"Compilatore C  (clang / gcc / zig)", L"Cartella di installazione"},
         {L"Scegli la tua copia decrittata del gioco (.cci o .3ds).", L"", L"Scegli la cartella di installazione."},
-        {L"Verifica del gioco e del compilatore", L"Copia del programma e del gioco", L"Ricompilazione del gioco", L"Installazione del codice", L"Riordino dei file"}
+        {L"Verifica del gioco e del compilatore", L"Copia del programma", L"Ricompilazione del gioco", L"Installazione del codice", L"Riordino dei file"}
     },
     {
         L"ja", L"日本語", L"セットアップ  ·  ドラゴンクエストVIII 空と海と大地と呪われし姫君", L"言語", L"ファイルとフォルダー", L"参照", L"ビルドファイルを残す（約 1 GB）", L"ビルドログ", L"コピー", L"コピー済み", L"インストール", L"プレイ", L"フォルダーを開く", L"インストールの準備ができました", L"インストール中…", L"インストール完了", L"インストール失敗。ログを確認してください。", L"インストールを中止して閉じますか？", L"パスが長すぎます。", L"インストールの開始を待っています。", L"空欄：Zig を使用",
@@ -59,7 +59,7 @@ static const Text languages[] = {
         L"C コンパイラーが見つかりません。clang.exe、gcc.exe、zig.exe のいずれかを選んでください。",
         {L"ゲーム  （復号済み .cci / .3ds）", L"C コンパイラー  （clang / gcc / zig）", L"インストール先"},
         {L"復号済みのゲーム（.cci または .3ds）を選んでください。", L"", L"インストール先を選んでください。"},
-        {L"ゲームとコンパイラーを確認中", L"プログラムとゲームをコピー中", L"ゲームを再コンパイル中", L"コードをインストール中", L"ファイルを整理中"}
+        {L"ゲームとコンパイラーを確認中", L"プログラムをコピー中", L"ゲームを再コンパイル中", L"コードをインストール中", L"ファイルを整理中"}
     }
 };
 #define LANGS ((int)(sizeof languages/sizeof languages[0]))

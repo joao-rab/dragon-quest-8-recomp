@@ -16,17 +16,17 @@ Build a native Windows or Linux version of *Dragon Quest VIII: Journey of the Cu
 | System | Windows 10 or 11 x64, or [Linux x86-64](#linux-x86-64) |
 | GPU | A Vulkan-capable GPU with current drivers. Custom textures need the 3D drawn on the GPU. |
 | Game | Your own **decrypted** copy (`.cci`, `.3ds` or `.cxi`). The setup checks the copy and refuses encrypted ones. |
-| C compiler | Optional. With none picked, gcc or clang on your PC is used; with neither, Zig (about 100 MB) is downloaded for that build only and checked against its SHA-256. |
+| C compiler | Optional. With none picked, Windows downloads Zig (about 100 MB) for that build only and checks it against its SHA-256; Linux uses gcc or clang, or Zig when there is neither. |
 | Disk space | About 1 GB free for the build, plus space for the game |
 
-**You do not need to install a compiler.** Only the USA and European copies are accepted. A decrypted dump whose header still says encrypted (some tools leave it so) is accepted too: the header is corrected in the copy the game keeps, and your file is not changed. A truly encrypted dump is refused.
+**You do not need to install a compiler.** Only the USA and European copies are accepted. A decrypted dump whose header still says encrypted (some tools leave it so) is accepted too: the game reads your file as it is and does not change it. A truly encrypted dump is refused.
 
 **European copy:** the game's executable is the same as the USA one, so every frame rate works on it too. Its files are named after its own title id (`000400000018F200` wherever this page shows `000400000018F100`). Install it in a folder of its own, apart from a USA install. It has English, French, German, Spanish and Italian; pick one in **Settings > System > Language** and restart the game.
 
 ## Installing
 
 1. Download `DragonQuestVIII-vX.Y-windows-x64.zip` from this project's **Releases** page and extract all of it.
-2. Open **`DragonQuestVIII-Setup.exe`** (opening `DragonQuestVIII.exe` before installing brings the setup up too). Use the menu in the top-right corner to pick English, Brazilian Portuguese, Spanish, French, German, Italian or Japanese. This changes the setup's language only.
+2. Open **`DragonQuestVIII.exe`**: with no game installed beside it, it opens the setup (`DragonQuestVIII.exe --setup` opens it again at any time). Use the menu in the top-right corner to pick English, Brazilian Portuguese, Spanish, French, German, Italian or Japanese. This changes the setup's language only.
 3. Fill in the fields. Use **Browse** to change a path.
 4. Click **Install**. The progress bar and the **Build log** show each step. Recompiling takes about ten minutes. When it finishes, click **Play**, or run `DragonQuestVIII.exe` from the install folder.
 
@@ -36,11 +36,11 @@ Build a native Windows or Linux version of *Dragon Quest VIII: Journey of the Cu
 | **C compiler** | Leave it empty, or pick `clang.exe`, `gcc.exe` or `zig.exe` |
 | **Install folder** | A separate, writable folder for the finished game |
 
-The setup copies the program into the install folder and runs `DragonQuestVIII.exe --prepare`, which keeps your copy as `game\game.3ds`, recompiles it and installs the library. **Nothing is written outside the install folder.**
+The setup copies the program into the install folder and runs `DragonQuestVIII.exe --prepare`, which recompiles your copy and installs the library. **The game reads your ROM where it is**: the setup does not copy it, it writes its path in `data\zakuro\settings.toml` (`rom = '...'`). Don't move or delete the file; if you do, opening the game brings the setup back. **Nothing is written outside the install folder.**
 
 ### Updating and recompiling
 
-Run the newer setup over the same folder. Saves, settings, textures, cheats and save states stay; an install made by an older setup keeps working, and the old copy in `game\` is replaced by `game\game.3ds`. While you play, Zakuro writes hints about code the first build missed (`recompiled\*.hints`), which the next build of the same copy uses.
+Open the newer program and install over the same folder. Saves, settings, textures, cheats and save states stay; an install made by an older setup keeps working; once installed over, the game reads the ROM you pick, and the old `game\game.3ds` can be deleted. While you play, Zakuro writes hints about code the first build missed (`recompiled\*.hints`), which the next build of the same copy uses.
 
 The frame rate code changes 18 of the game's functions in memory, so the recompiled code no longer matches them and the game interprets them, which costs about 1% of the instructions of a frame.
 
@@ -68,7 +68,7 @@ The game's data (copy, libraries, saves, settings, logs) goes to `${XDG_DATA_HOM
 DragonQuestVIII\
 ├─ DragonQuestVIII.exe     opens the game directly (no library window)
 ├─ SDL3.dll                Switch Pro input on Windows (keep SDL3-LICENSE.txt beside it)
-├─ game\                   your copy of the game
+├─ game\                   RecompLauncher only: its copy of the game (the setup creates no such folder)
 ├─ recompiled\             000400000018F100.dll (the recompiled code) and the hints Zakuro adds while you play
 ├─ saves\                  save data
 ├─ states\                 save states (slots 1 to 9)
@@ -197,14 +197,14 @@ ZAKURO_PROJECT_URL=https://github.com/joao-rab/dragon-quest-8-recomp cargo build
 
 Linux needs `libasound2-dev`, `libudev-dev` and `pkg-config`. From Linux, add `--target x86_64-pc-windows-gnu` with `mingw-w64` and `RUSTFLAGS="-C link-self-contained=no"`. The program is named `LaytonMiracleMask(.exe)` by cargo; the packages rename it to `DragonQuestVIII(.exe)`.
 
-The Windows setup needs mingw-w64 (`x86_64-w64-mingw32-gcc` and `windres`) or LLVM-MinGW: `KIT_VERSION=1.0 sh kit/setup/build_setup.sh`. It copies the program from beside itself, so nothing is embedded in it.
+The Windows setup is linked into the program: apply `kit/setup/standalone.patch` too and run `sh kit/setup/build_setup.sh <zakuro> <target> v1.0` (needs mingw-w64: `x86_64-w64-mingw32-gcc` and `windres`).
 
 <details>
 <summary>What the patch changes in Zakuro</summary>
 
 | Area | Change |
 | --- | --- |
-| `crates/game` (new) | The game's own `.exe`: finds the ROM in `game\` and the DLL in `recompiled\`, points APPDATA and LOCALAPPDATA at `data\`, opens straight into the game |
+| `crates/game` (new) | The game's own `.exe`: reads the ROM `settings.toml` names (or the one in `game\`) and the DLL in `recompiled\`, points APPDATA and LOCALAPPDATA at `data\`, opens straight into the game |
 | Local files | With `ZAKURO_GAME_LAYOUT=1`, saves go in `saves\`, textures in `textures\` and the log in `logs\`; `zakuro.exe` keeps its files beside it |
 | Recompile | Deletes the build files (about 1 GB) after a successful build |
 | Interface | New theme; pause menu with save-state slots and the shortcut list; Settings window with Display, Graphics, Textures, System, Sound, Controls and Shortcuts tabs |
@@ -220,7 +220,7 @@ The Windows setup needs mingw-w64 (`x86_64-w64-mingw32-gcc` and `windres`) or LL
 
 ## Releases
 
-The **PC kits** workflow ([build.yml](.github/workflows/build.yml)) builds both packages on every push that changes the kit: the Linux AppImage and tarball, and the Windows ZIP (setup, game program, SDL3). It runs `kit/test-prepare.py` on each, with and without a C compiler. On a version tag (`v1.0`…), or a manual run with a version, it stages a **draft** release with the three files and the notes from `docs/releases/`; publishing the draft is a manual step.
+The **PC kits** workflow ([build.yml](.github/workflows/build.yml)) builds both packages on every push that changes the kit: the Linux AppImage and tarball, and the Windows ZIP (the program with its setup, SDL3). It runs `kit/test-prepare.py` on each, with and without a C compiler. On a version tag (`v1.0`…), or a manual run with a version, it stages a **draft** release with the three files and the notes from `docs/releases/`; publishing the draft is a manual step.
 
 ## Credits
 

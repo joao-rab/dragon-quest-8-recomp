@@ -269,10 +269,10 @@ index 86632e0..5f5099c 100644
  }
 diff --git a/crates/game/src/prepare.rs b/crates/game/src/prepare.rs
 new file mode 100644
-index 0000000..bf7ab79
+index 0000000..2100473
 --- /dev/null
 +++ b/crates/game/src/prepare.rs
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,275 @@
 +//! Windowless Easy Setup. The same portable program prepares and plays the game.
 +
 +use std::fs::{self, File, OpenOptions};
@@ -347,8 +347,9 @@ index 0000000..bf7ab79
 +        std::env::set_var("ZIG_GLOBAL_CACHE_DIR", work.join("zig-global"));
 +        std::env::set_var("ZIG_LOCAL_CACHE_DIR", work.join("zig-local"));
 +    }
-+    // A Zig placed beside the program, else a C compiler on this computer, else Zig downloaded into scratch for this
-+    // build only (the releases don't carry it: it is about 100 MB). Zig is pinned, checked against its SHA-256.
++    // A Zig placed beside the program, else the compiler CC names, else (on Windows) Zig downloaded into scratch for
++    // this build only (the releases don't carry it: it is about 100 MB; pinned, checked against its SHA-256), whatever
++    // gcc or clang is on PATH: those are used only when Zig can't be had. Elsewhere the system's compiler comes first.
 +    let zig = match bundled_zig(bin) {
 +        bundled if bundled.is_file() => Some(bundled),
 +        _ => None,
@@ -358,24 +359,12 @@ index 0000000..bf7ab79
 +    let compiler = match (picked, zig) {
 +        (Some(picked), _) => picked_compiler(picked)?,
 +        (None, Some(zig)) => zig_compiler(zig)?,
-+        (None, None) => match Compiler::find() {
++        (None, None) => match found_compiler() {
 +            Some(compiler) => compiler,
-+            None => {
-+                let size = zakuro::zig::download_size().ok_or("No C compiler found, and there is no Zig download for this system. Install gcc or clang, or set CC.")?;
-+                println!("progress 0.06 Downloading the C compiler (Zig, {} MB)", size / 1_000_000);
-+                let shown = std::cell::Cell::new(0u32);
-+                let progress = |done: f32| {
-+                    let percent = (done * 100.0) as u32;
-+                    if percent > shown.get() {
-+                        shown.set(percent);
-+                        println!("progress {:.3} Downloading the C compiler (Zig, {percent}%)", 0.06 + 0.04 * done);
-+                    }
-+                };
-+                let tools = work.join("tools");
-+                zakuro::zig::download(&tools, &progress, &AtomicBool::new(false))
-+                    .map_err(|err| format!("No C compiler found, and Zig could not be downloaded: {err}. Check the connection, or install gcc or clang, or set CC."))?;
-+                zig_compiler(downloaded_zig(&tools))?
-+            }
++            None => match downloaded_compiler(&work) {
++                Ok(compiler) => compiler,
++                Err(why) => path_compiler().ok_or(why)?,
++            },
 +        },
 +    };
 +    let rom = if same_copy {
@@ -436,6 +425,50 @@ index 0000000..bf7ab79
 +
 +fn downloaded_zig(tools: &Path) -> PathBuf {
 +    tools.join("zig-0.17.0").join(zig_name())
++}
++
++/// the compiler to use before downloading one: on Windows only what CC names, elsewhere also the system's
++fn found_compiler() -> Option<Compiler> {
++    if !cfg!(windows) {
++        return Compiler::find();
++    }
++    // (CC as Compiler::find reads it: a program, or a program and what goes before the rest)
++    let named = std::env::var("CC").ok().filter(|named| !named.trim().is_empty())?;
++    let words: Vec<&str> = if Path::new(&named).exists() { vec![&named] } else { named.split_whitespace().collect() };
++    hidden_compiler(&words)
++}
++
++/// Zig, downloaded into work
++fn downloaded_compiler(work: &Path) -> Result<Compiler, String> {
++    let size = zakuro::zig::download_size().ok_or("No C compiler found, and there is no Zig download for this system. Install gcc or clang, or set CC.")?;
++    println!("progress 0.06 Downloading the C compiler (Zig, {} MB)", size / 1_000_000);
++    let shown = std::cell::Cell::new(0u32);
++    let progress = |done: f32| {
++        let percent = (done * 100.0) as u32;
++        if percent > shown.get() {
++            shown.set(percent);
++            println!("progress {:.3} Downloading the C compiler (Zig, {percent}%)", 0.06 + 0.04 * done);
++        }
++    };
++    let tools = work.join("tools");
++    zakuro::zig::download(&tools, &progress, &AtomicBool::new(false))
++        .map_err(|err| format!("No C compiler found, and Zig could not be downloaded: {err}. Check the connection, or install gcc or clang, or set CC."))?;
++    zig_compiler(downloaded_zig(&tools))
++}
++
++/// on Windows, a gcc or clang on PATH, for when Zig can't be downloaded
++fn path_compiler() -> Option<Compiler> {
++    if !cfg!(windows) {
++        return None;
++    }
++    ["gcc", "clang", "cc"].iter().filter_map(|name| hidden_compiler(&[name])).find(Compiler::runs)
++}
++
++/// a compiler run through this program, so that none opens a console window for each C file
++fn hidden_compiler(words: &[&str]) -> Option<Compiler> {
++    let mut compiler = Compiler::new(std::env::current_exe().ok()?, &["--compiler-run"]);
++    compiler.leading.extend(words.iter().map(|word| (*word).to_owned()));
++    Some(compiler)
 +}
 +
 +/// the compiler the player picked in the setup; zig as zig cc, gcc and clang as they are

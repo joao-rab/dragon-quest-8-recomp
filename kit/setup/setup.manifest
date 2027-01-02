@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="DragonQuestVIII.Setup" version="1.0.0.0" processorArchitecture="amd64"/>
-  <description>Dragon Quest VIII Setup</description>
+  <assemblyIdentity type="win32" name="DragonQuestVIII" version="1.0.0.0" processorArchitecture="amd64"/>
+  <description>Dragon Quest VIII Recomp</description>
   <dependency>
     <dependentAssembly>
       <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
