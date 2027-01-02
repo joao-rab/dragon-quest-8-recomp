@@ -26,7 +26,7 @@ for args in ([], ["--setup"]):
             while time.monotonic() < deadline:
                 if app.poll() is not None:
                     raise RuntimeError(f"Setup exited early ({app.returncode})")
-                window = user.FindWindowW("ZakuroGameSetup", None)
+                window = user.FindWindowW("DQ8Setup", None)
                 pid = wintypes.DWORD()
                 if window and user.IsWindowVisible(window):
                     user.GetWindowThreadProcessId(window, ctypes.byref(pid))
