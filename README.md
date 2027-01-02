@@ -105,6 +105,7 @@ The menu's **Help** button says what the program is, copies the details a bug re
 | **F4** | — | Load state from the current slot |
 | **F5** | — | Custom textures on / off |
 | **Tab** | **R3** | Toggle fast forward |
+| F7 | — | Swap the screens in the touch screen over the top one layout |
 | F8 | — | Show or hide the touch screen over the top one |
 | **F9** | — | Next screen layout |
 | **F10** | — | Texture dump on / off |

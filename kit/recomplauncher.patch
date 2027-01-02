@@ -516,7 +516,7 @@ index 0000000..bf7ab79
 +    Ok(true)
 +}
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 88d65fd..2d64a5a 100644
+index beb9f8a..e1500c7 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -20,7 +20,7 @@ mod pro_controller;
@@ -528,7 +528,7 @@ index 88d65fd..2d64a5a 100644
  
  use std::path::{Path, PathBuf};
  use std::time::{Duration, Instant};
-@@ -1554,6 +1554,10 @@ impl App {
+@@ -1614,6 +1614,10 @@ impl App {
      /// puts games in line to recompile after the ones already there, each getting its turn once the one b4 it is done
      /// download says the player agreed to download a compiler if there's none
      fn recompile(&mut self, games: Vec<Wanted>, download: bool) {
